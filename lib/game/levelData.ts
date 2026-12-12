@@ -614,3 +614,465 @@ function buildOp2(): LevelDefinition {
     ceilingHeights: { zone1: 10, zone2: 12, zone3: 16 },
   };
 }
+
+// =========================================================================
+// OP-03: BLACK GLASS (Holograms, Lasers, Wraiths, Screamers, Boss WARDEN-09)
+// =========================================================================
+function buildOp3(): LevelDefinition {
+  idCounter = 0;
+  const c: AABB[] = [];
+
+  // ZONE 1 — OPTICS LOBBY
+  c.push(box(-19, 0, -1, 19, 10, 1, 'obsidian', 'zone1'));
+  c.push(box(-19, 0, -35, -18, 10, 0, 'obsidian', 'zone1'));
+  c.push(box(18, 0, -35, 19, 10, 0, 'obsidian', 'zone1'));
+  c.push(box(-18, 0, -35, -5.5, 10, -34, 'obsidian', 'zone1'));
+  c.push(box(5.5, 0, -35, 18, 10, -34, 'obsidian', 'zone1'));
+  c.push(box(-5.5, 4.6, -35, 5.5, 10, -34, 'steel', 'zone1'));
+
+  c.push(box(-8, 0, -14, -7.2, 4.2, -22, 'glass', 'zone1', { blocksLos: false }));
+  c.push(box(7.2, 0, -14, 8, 4.2, -22, 'glass', 'zone1', { blocksLos: false }));
+  c.push(box(-3.6, 0, -13, -0.8, 1.05, -12, 'vault', 'zone1', { vaultable: true, blocksLos: false }));
+  c.push(box(0.8, 0, -13, 3.6, 1.05, -12, 'vault', 'zone1', { vaultable: true, blocksLos: false }));
+
+  // Corridor 1 -> 2
+  c.push(box(-6.5, 0, -43, -5.5, 5.0, -34, 'obsidian', 'zone1'));
+  c.push(box(5.5, 0, -43, 6.5, 5.0, -34, 'obsidian', 'zone1'));
+  c.push(box(-6.5, 4.6, -43, 6.5, 5.0, -34, 'steel', 'zone1'));
+
+  // ZONE 2 — MIRROR GALLERY
+  c.push(box(-23, 0, -83, -22, 11, -42, 'obsidian', 'zone2'));
+  c.push(box(22, 0, -83, 23, 11, -42, 'obsidian', 'zone2'));
+  c.push(box(-22, 0, -43, -5.5, 11, -42, 'obsidian', 'zone2'));
+  c.push(box(5.5, 0, -43, 22, 11, -42, 'obsidian', 'zone2'));
+  c.push(box(-22, 0, -83, -6, 11, -82, 'obsidian', 'zone2'));
+  c.push(box(6, 0, -83, 22, 11, -82, 'obsidian', 'zone2'));
+  c.push(box(-6, 4.8, -83, 6, 11, -82, 'steel', 'zone2'));
+
+  // Reflective monolith glass labyrinth
+  c.push(box(-12, 0, -56, -11.3, 6.5, -49, 'glass', 'zone2', { blocksLos: false }));
+  c.push(box(11.3, 0, -56, 12, 6.5, -49, 'glass', 'zone2', { blocksLos: false }));
+  c.push(box(-4, 0, -63, 4, 3.8, -62.2, 'obsidian', 'zone2'));
+  c.push(box(-15, 0, -70, -8.5, 4.8, -69.2, 'obsidian', 'zone2'));
+  c.push(box(8.5, 0, -70, 15, 4.8, -69.2, 'obsidian', 'zone2'));
+  c.push(box(-3.2, 0, -75, 3.2, 1.1, -74, 'vault', 'zone2', { vaultable: true, blocksLos: false }));
+
+  // Corridor 2 -> 3 (Laser Security Gate spans here!)
+  c.push(box(-7, 0, -91, -6, 5.4, -82, 'obsidian', 'zone2'));
+  c.push(box(6, 0, -91, 7, 5.4, -82, 'obsidian', 'zone2'));
+  c.push(box(-7, 4.8, -91, 7, 5.4, -82, 'steel', 'zone2'));
+
+  // ZONE 3 — COMMAND VAULT (Boss Arena for WARDEN-09)
+  c.push(box(-26, 0, -135, -25, 16, -90, 'obsidian', 'zone3'));
+  c.push(box(25, 0, -135, 26, 16, -90, 'obsidian', 'zone3'));
+  c.push(box(-25, 0, -135, 25, 16, -134, 'obsidian', 'zone3'));
+  c.push(box(-25, 0, -91, -6, 16, -90, 'obsidian', 'zone3'));
+  c.push(box(6, 0, -91, 25, 16, -90, 'obsidian', 'zone3'));
+
+  // Four symmetric tactical pillars framing the boss arena
+  for (const [px, pz] of [
+    [-12, -104],
+    [12, -104],
+    [-12, -120],
+    [12, -120],
+  ]) {
+    c.push(box(px - 1.5, 0, pz - 1.5, px + 1.5, 16, pz + 1.5, 'pillar', 'zone3'));
+  }
+  c.push(box(-5, 0, -101, -2.5, 1.12, -100, 'vault', 'zone3', { vaultable: true, blocksLos: false }));
+  c.push(box(2.5, 0, -101, 5, 1.12, -100, 'vault', 'zone3', { vaultable: true, blocksLos: false }));
+  c.push(box(-16, 0, -113, -14.8, 1.15, -109, 'vault', 'zone3', { vaultable: true, blocksLos: false }));
+  c.push(box(14.8, 0, -113, 16, 1.15, -109, 'vault', 'zone3', { vaultable: true, blocksLos: false }));
+
+  c.push(box(-4.4, 0, -134, -3.2, 5.2, -130, 'extraction', 'zone3'));
+  c.push(box(3.2, 0, -134, 4.4, 5.2, -130, 'extraction', 'zone3'));
+  c.push(box(-4.4, 4.2, -134, 4.4, 5.4, -130, 'extraction', 'zone3'));
+
+  const laserGates: LaserGateSpec[] = [
+    { id: 'lg_op3_1', x1: -6, x2: 6, z: -85.5, yMin: 0.3, yMax: 2.6, switchId: 'int_op3_laser', active: true },
+  ];
+
+  const holograms: HologramDecoySpec[] = [
+    { id: 'holo_1', x: -4.5, y: 0, z: -20, yaw: 0.2 },
+    { id: 'holo_2', x: 10.5, y: 0, z: -58, yaw: -0.6 },
+    { id: 'holo_3', x: -12.0, y: 0, z: -64, yaw: 0.8 },
+  ];
+
+  const wpRaw: Waypoint[] = [
+    { id: 'g1', x: -5, y: 0, z: -18, zone: 'zone1', neighbors: ['g2', 'g3'] },
+    { id: 'g2', x: 5, y: 0, z: -18, zone: 'zone1', neighbors: ['g1', 'g3'] },
+    { id: 'g3', x: 0, y: 0, z: -29, zone: 'zone1', neighbors: ['g1', 'g2', 'g4'] },
+    { id: 'g4', x: 0, y: 0, z: -48, zone: 'zone2', neighbors: ['g3', 'g5', 'g6'] },
+    { id: 'g5', x: -15, y: 0, z: -59, zone: 'zone2', neighbors: ['g4', 'g7'] },
+    { id: 'g6', x: 15, y: 0, z: -59, zone: 'zone2', neighbors: ['g4', 'g7'] },
+    { id: 'g7', x: 0, y: 0, z: -78, zone: 'zone2', neighbors: ['g5', 'g6', 'g8'] },
+    { id: 'g8', x: 0, y: 0, z: -98, zone: 'zone3', neighbors: ['g7', 'g9', 'g10'] },
+    { id: 'g9', x: -10, y: 0, z: -112, zone: 'zone3', neighbors: ['g8', 'g11'] },
+    { id: 'g10', x: 10, y: 0, z: -112, zone: 'zone3', neighbors: ['g8', 'g11'] },
+    { id: 'g11', x: 0, y: 0, z: -125, zone: 'zone3', neighbors: ['g9', 'g10'] },
+  ];
+
+  const cores: CoreSpec[] = [
+    { id: 'core_1', index: 1, label: 'Cipher Core 01', x: 0, y: 0, z: -27.5, zone: 'zone1' },
+    { id: 'core_2', index: 2, label: 'Mirror Core 02', x: -16.5, y: 0, z: -61, zone: 'zone2' },
+    { id: 'core_3', index: 3, label: 'Vault Core 03', x: 0, y: 0, z: -110, zone: 'zone3' },
+  ];
+
+  const interactables: InteractableSpec[] = [
+    {
+      id: 'int_op3_laser',
+      kind: 'laser_switch',
+      label: 'Disable Laser Gate',
+      x: 16.5,
+      y: 0,
+      z: -77,
+      zone: 'zone2',
+      optional: false,
+      rewardSalvage: 25,
+      rewardCredits: 25,
+    },
+    {
+      id: 'int_op3_intel1',
+      kind: 'intel_log',
+      label: 'Read LOG-C1',
+      x: -14,
+      y: 0,
+      z: -51,
+      zone: 'zone2',
+      optional: true,
+      intelId: 'intel_05',
+      rewardCredits: 25,
+    },
+    {
+      id: 'int_op3_intel2',
+      kind: 'intel_log',
+      label: 'Read LOG-C2',
+      x: -20,
+      y: 0,
+      z: -102,
+      zone: 'zone3',
+      optional: true,
+      intelId: 'intel_06',
+      rewardCredits: 25,
+    },
+  ];
+
+  const pickups: PickupSpec[] = [
+    { id: 'p_g1', kind: 'ammo', x: -12, y: 0, z: -12, zone: 'zone1', amount: 48 },
+    { id: 'p_g2', kind: 'armor', x: 12, y: 0, z: -12, zone: 'zone1', amount: 30 },
+    { id: 'p_g3', kind: 'health', x: 0, y: 0, z: -55, zone: 'zone2', amount: 45 },
+    { id: 'p_g4', kind: 'ammo', x: 16, y: 0, z: -60, zone: 'zone2', amount: 56 },
+    { id: 'p_g5', kind: 'armor', x: -18, y: 0, z: -112, zone: 'zone3', amount: 45 },
+    { id: 'p_g6', kind: 'health', x: 18, y: 0, z: -112, zone: 'zone3', amount: 50 },
+    { id: 'p_g7', kind: 'ammo', x: -11, y: 0, z: -126, zone: 'zone3', amount: 64 },
+    { id: 'p_g8', kind: 'ammo', x: 11, y: 0, z: -126, zone: 'zone3', amount: 64 },
+  ];
+
+  const spawns: EnemySpawnSpec[] = [
+    { id: 'e_g_1', type: 'wraith', x: 6.0, y: 0, z: -22, yaw: -0.2, zone: 'zone1', patrolIds: ['g2', 'g3'], wave: 'initial' },
+    { id: 'e_g_2', type: 'screamer', x: -9.5, y: 0, z: -26, yaw: 0.4, zone: 'zone1', patrolIds: ['g1', 'g3'], wave: 'initial' },
+    { id: 'e_g_3', type: 'wraith', x: -15, y: 0, z: -56, yaw: 0.1, zone: 'zone2', patrolIds: ['g5', 'g7'], wave: 'initial' },
+    { id: 'e_g_4', type: 'overseer', x: 14, y: 0, z: -64, yaw: -0.4, zone: 'zone2', patrolIds: ['g6', 'g7'], wave: 'initial' },
+    { id: 'e_g_5', type: 'screamer', x: 0, y: 0, z: -76, yaw: Math.PI, zone: 'zone2', patrolIds: ['g7', 'g4'], wave: 'initial' },
+    // Boss 1: WARDEN-09
+    { id: 'e_boss_warden', type: 'warden', x: 0, y: 0, z: -118, yaw: Math.PI, zone: 'zone3', patrolIds: ['g11', 'g9', 'g10'], wave: 'initial' },
+    // Reinforcements summoned by Overseer/Boss
+    { id: 'e_rf_1', type: 'wraith', x: -18, y: 0, z: -102, yaw: 0.8, zone: 'zone3', patrolIds: ['g9', 'g11'], wave: 'reinforce' },
+    { id: 'e_rf_2', type: 'lurker', x: 18, y: 0, z: -102, yaw: -0.8, zone: 'zone3', patrolIds: ['g10', 'g11'], wave: 'reinforce' },
+  ];
+
+  const lights: LightFixtureSpec[] = [
+    { x: 0, y: 8.8, z: -12, color: '#a78bfa', intensity: 1.35, zone: 'zone1', kind: 'violet', range: 28, isPointLight: true, hasShaft: true },
+    { x: 0, y: 8.8, z: -27, color: '#22d3ee', intensity: 1.2, zone: 'zone1', kind: 'cyan', range: 20, isPointLight: true },
+    { x: 0, y: 9.8, z: -60, color: '#a78bfa', intensity: 1.5, zone: 'zone2', kind: 'violet', range: 32, isPointLight: true, hasShaft: true },
+    { x: -16, y: 5.5, z: -61, color: '#6ee7b7', intensity: 1.25, zone: 'zone2', kind: 'mint', range: 16, isPointLight: true },
+    { x: 16, y: 5.5, z: -76, color: '#ef4444', intensity: 1.0, zone: 'zone2', kind: 'red' },
+    { x: 0, y: 13.5, z: -114, color: '#a78bfa', intensity: 2.3, zone: 'zone3', kind: 'violet', range: 44, isPointLight: true, hasShaft: true },
+    { x: -12, y: 10, z: -112, color: '#22d3ee', intensity: 1.0, zone: 'zone3', kind: 'cyan' },
+    { x: 12, y: 10, z: -112, color: '#22d3ee', intensity: 1.0, zone: 'zone3', kind: 'cyan' },
+    { x: 0, y: 4.6, z: -131, color: '#6ee7b7', intensity: 1.5, zone: 'zone3', kind: 'mint', range: 18, isPointLight: true },
+  ];
+
+  return {
+    operationId: 'op3',
+    colliders: c,
+    waypoints: wpRaw,
+    waypointMap: makeWaypointMap(wpRaw),
+    cores,
+    pickups,
+    spawns,
+    lights,
+    interactables,
+    waterVolumes: [],
+    laserGates,
+    holograms,
+    extraction: { x: 0, y: 0, z: -131, radius: 3.1 },
+    playerSpawn: { x: 0, y: 0, z: -3.2, yaw: 0 },
+    bounds: { minX: -26, maxX: 26, minZ: -135, maxZ: 1 },
+    reactorCenter: { x: 0, y: 7.5, z: -116 },
+    ceilingHeights: { zone1: 10, zone2: 11, zone3: 16 },
+  };
+}
+
+// =========================================================================
+// OP-04: THE CHOIR (Acoustic Cathedral, Overseers, Boss Guardian, Ending Choice)
+// =========================================================================
+function buildOp4(): LevelDefinition {
+  idCounter = 0;
+  const c: AABB[] = [];
+
+  // ZONE 1 — CHOIR NAVE
+  c.push(box(-20, 0, -1, 20, 14, 1, 'cathedral', 'zone1'));
+  c.push(box(-20, 0, -35, -19, 14, 0, 'cathedral', 'zone1'));
+  c.push(box(19, 0, -35, 20, 14, 0, 'cathedral', 'zone1'));
+  c.push(box(-19, 0, -35, -6, 14, -34, 'cathedral', 'zone1'));
+  c.push(box(6, 0, -35, 19, 14, -34, 'cathedral', 'zone1'));
+  c.push(box(-6, 5.2, -35, 6, 14, -34, 'copper', 'zone1'));
+
+  for (const pz of [-10, -20, -28]) {
+    c.push(box(-11.5, 0, pz - 1.2, -9.2, 14, pz + 1.2, 'pillar', 'zone1'));
+    c.push(box(9.2, 0, pz - 1.2, 11.5, 14, pz + 1.2, 'pillar', 'zone1'));
+  }
+  c.push(box(-4.2, 0, -15, -1.2, 1.1, -13.8, 'vault', 'zone1', { vaultable: true, blocksLos: false }));
+  c.push(box(1.2, 0, -15, 4.2, 1.1, -13.8, 'vault', 'zone1', { vaultable: true, blocksLos: false }));
+
+  // Corridor 1 -> 2
+  c.push(box(-7, 0, -43, -6, 6, -34, 'cathedral', 'zone1'));
+  c.push(box(6, 0, -43, 7, 6, -34, 'cathedral', 'zone1'));
+  c.push(box(-7, 5.2, -43, 7, 6, -34, 'copper', 'zone1'));
+
+  // ZONE 2 — RESONATOR BALCONY
+  c.push(box(-24, 0, -83, -23, 15, -42, 'cathedral', 'zone2'));
+  c.push(box(23, 0, -83, 24, 15, -42, 'cathedral', 'zone2'));
+  c.push(box(-23, 0, -43, -6, 15, -42, 'cathedral', 'zone2'));
+  c.push(box(6, 0, -43, 23, 15, -42, 'cathedral', 'zone2'));
+  c.push(box(-23, 0, -83, -6.5, 15, -82, 'cathedral', 'zone2'));
+  c.push(box(6.5, 0, -83, 23, 15, -82, 'cathedral', 'zone2'));
+  c.push(box(-6.5, 5.6, -83, 6.5, 15, -82, 'copper', 'zone2'));
+
+  // Elevated choir side balconies
+  c.push(box(-23, 0, -76, -16, 2.2, -52, 'grate', 'zone2'));
+  addRamp(c, -21.5, -46.5, -17.5, -52, 0, 2.2, 6, 'zone2', 'z');
+  c.push(box(16, 0, -76, 23, 2.2, -52, 'grate', 'zone2'));
+  addRamp(c, 17.5, -46.5, 21.5, -52, 0, 2.2, 6, 'zone2', 'z');
+
+  // Nave altar & baffles
+  c.push(box(-4, 0, -64, 4, 1.4, -61, 'copper', 'zone2'));
+  c.push(box(-10, 0, -56, -7.8, 7.5, -53.8, 'baffle', 'zone2'));
+  c.push(box(7.8, 0, -56, 10, 7.5, -53.8, 'baffle', 'zone2'));
+  c.push(box(-10, 0, -73, -7.8, 7.5, -70.8, 'baffle', 'zone2'));
+  c.push(box(7.8, 0, -73, 10, 7.5, -70.8, 'baffle', 'zone2'));
+
+  // Corridor 2 -> 3
+  c.push(box(-7.5, 0, -91, -6.5, 6.4, -82, 'cathedral', 'zone2'));
+  c.push(box(6.5, 0, -91, 7.5, 6.4, -82, 'cathedral', 'zone2'));
+  c.push(box(-7.5, 5.6, -91, 7.5, 6.4, -82, 'copper', 'zone2'));
+
+  // ZONE 3 — CORE SANCTUM (Final Boss Arena for Resonance Guardian)
+  c.push(box(-28, 0, -143, -27, 22, -90, 'cathedral', 'zone3'));
+  c.push(box(27, 0, -143, 28, 22, -90, 'cathedral', 'zone3'));
+  c.push(box(-27, 0, -143, 27, 22, -142, 'cathedral', 'zone3'));
+  c.push(box(-27, 0, -91, -6.5, 22, -90, 'cathedral', 'zone3'));
+  c.push(box(6.5, 0, -91, 27, 22, -90, 'cathedral', 'zone3'));
+
+  // Monumental cathedral pillars encircling the spire
+  for (const [px, pz] of [
+    [-15, -104],
+    [15, -104],
+    [-18, -118],
+    [18, -118],
+    [-15, -132],
+    [15, -132],
+  ]) {
+    c.push(box(px - 1.5, 0, pz - 1.5, px + 1.5, 22, pz + 1.5, 'pillar', 'zone3'));
+  }
+
+  // Central computational spire plinth
+  c.push(box(-4.2, 0, -121.2, 4.2, 1.35, -112.8, 'copper', 'zone3'));
+  c.push(box(-2.0, 1.35, -119.0, 2.0, 20.5, -115.0, 'obsidian', 'zone3'));
+
+  c.push(box(-11, 0, -108, -7.2, 1.15, -106.8, 'vault', 'zone3', { vaultable: true, blocksLos: false }));
+  c.push(box(7.2, 0, -108, 11, 1.15, -106.8, 'vault', 'zone3', { vaultable: true, blocksLos: false }));
+  c.push(box(-11, 0, -126, -7.2, 1.15, -124.8, 'vault', 'zone3', { vaultable: true, blocksLos: false }));
+  c.push(box(7.2, 0, -126, 11, 1.15, -124.8, 'vault', 'zone3', { vaultable: true, blocksLos: false }));
+
+  c.push(box(-4.4, 0, -142, -3.2, 5.4, -137.8, 'extraction', 'zone3'));
+  c.push(box(3.2, 0, -142, 4.4, 5.4, -137.8, 'extraction', 'zone3'));
+  c.push(box(-4.4, 4.4, -142, 4.4, 5.6, -137.8, 'extraction', 'zone3'));
+
+  const wpRaw: Waypoint[] = [
+    { id: 'h1', x: -5.5, y: 0, z: -18, zone: 'zone1', neighbors: ['h2', 'h3'] },
+    { id: 'h2', x: 5.5, y: 0, z: -18, zone: 'zone1', neighbors: ['h1', 'h3'] },
+    { id: 'h3', x: 0, y: 0, z: -29, zone: 'zone1', neighbors: ['h1', 'h2', 'h4'] },
+    { id: 'h4', x: 0, y: 0, z: -48, zone: 'zone2', neighbors: ['h3', 'h5', 'h6'] },
+    { id: 'h5', x: -12, y: 0, z: -63, zone: 'zone2', neighbors: ['h4', 'h7'] },
+    { id: 'h6', x: 12, y: 0, z: -63, zone: 'zone2', neighbors: ['h4', 'h7'] },
+    { id: 'h7', x: 0, y: 0, z: -78, zone: 'zone2', neighbors: ['h5', 'h6', 'h8'] },
+    { id: 'h8', x: 0, y: 0, z: -98, zone: 'zone3', neighbors: ['h7', 'h9', 'h10'] },
+    { id: 'h9', x: -12, y: 0, z: -117, zone: 'zone3', neighbors: ['h8', 'h11'] },
+    { id: 'h10', x: 12, y: 0, z: -117, zone: 'zone3', neighbors: ['h8', 'h11'] },
+    { id: 'h11', x: 0, y: 0, z: -133, zone: 'zone3', neighbors: ['h9', 'h10'] },
+  ];
+
+  const cores: CoreSpec[] = [
+    { id: 'core_1', index: 1, label: 'Harmonic Core 01', x: 0, y: 0, z: -27.5, zone: 'zone1' },
+    { id: 'core_2', index: 2, label: 'Choir Core 02', x: 0, y: 1.4, z: -62.5, zone: 'zone2' },
+    { id: 'core_3', index: 3, label: 'Sanctum Core 03', x: 0, y: 0, z: -109, zone: 'zone3' },
+  ];
+
+  const interactables: InteractableSpec[] = [
+    {
+      id: 'int_op4_purge',
+      kind: 'choice_purge',
+      label: 'PURGE CHOIR (Destroy)',
+      x: -5.2,
+      y: 0,
+      z: -134.5,
+      zone: 'zone3',
+      optional: false,
+    },
+    {
+      id: 'int_op4_contain',
+      kind: 'choice_contain',
+      label: 'CONTAIN CHOIR (Preserve)',
+      x: 5.2,
+      y: 0,
+      z: -134.5,
+      zone: 'zone3',
+      optional: false,
+    },
+    {
+      id: 'int_op4_intel1',
+      kind: 'intel_log',
+      label: 'Read LOG-D1',
+      x: -19.5,
+      y: 2.2,
+      z: -62,
+      zone: 'zone2',
+      optional: true,
+      intelId: 'intel_07',
+      rewardCredits: 30,
+    },
+    {
+      id: 'int_op4_intel2',
+      kind: 'intel_log',
+      label: 'Read LOG-D2',
+      x: 19.5,
+      y: 2.2,
+      z: -62,
+      zone: 'zone2',
+      optional: true,
+      intelId: 'intel_08',
+      rewardCredits: 30,
+    },
+  ];
+
+  const pickups: PickupSpec[] = [
+    { id: 'p_h1', kind: 'ammo', x: -13, y: 0, z: -14, zone: 'zone1', amount: 56 },
+    { id: 'p_h2', kind: 'armor', x: 13, y: 0, z: -14, zone: 'zone1', amount: 40 },
+    { id: 'p_h3', kind: 'health', x: -19.5, y: 2.2, z: -69, zone: 'zone2', amount: 50 },
+    { id: 'p_h4', kind: 'ammo', x: 19.5, y: 2.2, z: -69, zone: 'zone2', amount: 64 },
+    { id: 'p_h5', kind: 'armor', x: -19, y: 0, z: -110, zone: 'zone3', amount: 50 },
+    { id: 'p_h6', kind: 'health', x: 19, y: 0, z: -110, zone: 'zone3', amount: 55 },
+    { id: 'p_h7', kind: 'ammo', x: -14, y: 0, z: -127, zone: 'zone3', amount: 72 },
+    { id: 'p_h8', kind: 'ammo', x: 14, y: 0, z: -127, zone: 'zone3', amount: 72 },
+    { id: 'p_h9', kind: 'health', x: 0, y: 0, z: -129, zone: 'zone3', amount: 50 },
+  ];
+
+  const spawns: EnemySpawnSpec[] = [
+    { id: 'e_h_1', type: 'sentinel', x: -6, y: 0, z: -22, yaw: 0, zone: 'zone1', patrolIds: ['h1', 'h3'], wave: 'initial' },
+    { id: 'e_h_2', type: 'wraith', x: 7, y: 0, z: -24, yaw: -0.2, zone: 'zone1', patrolIds: ['h2', 'h3'], wave: 'initial' },
+    { id: 'e_h_3', type: 'overseer', x: 0, y: 0, z: -53, yaw: 0, zone: 'zone2', patrolIds: ['h4', 'h5'], wave: 'initial' },
+    { id: 'e_h_4', type: 'screamer', x: -11, y: 0, z: -68, yaw: 0.4, zone: 'zone2', patrolIds: ['h5', 'h7'], wave: 'initial' },
+    { id: 'e_h_5', type: 'bulwark', x: 11, y: 0, z: -68, yaw: -0.4, zone: 'zone2', patrolIds: ['h6', 'h7'], wave: 'initial' },
+    // Final Boss: Resonance Guardian
+    { id: 'e_boss_guardian', type: 'guardian', x: 0, y: 0, z: -123, yaw: Math.PI, zone: 'zone3', patrolIds: ['h11', 'h9', 'h10'], wave: 'initial' },
+    { id: 'e_rf_h1', type: 'overseer', x: -19, y: 0, z: -102, yaw: 0.8, zone: 'zone3', patrolIds: ['h9', 'h11'], wave: 'reinforce' },
+    { id: 'e_rf_h2', type: 'screamer', x: 19, y: 0, z: -102, yaw: -0.8, zone: 'zone3', patrolIds: ['h10', 'h11'], wave: 'reinforce' },
+  ];
+
+  const lights: LightFixtureSpec[] = [
+    { x: 0, y: 12.2, z: -12, color: '#fbbf24', intensity: 1.5, zone: 'zone1', kind: 'amber', range: 32, isPointLight: true, hasShaft: true },
+    { x: 0, y: 11.5, z: -28, color: '#6ee7b7', intensity: 1.2, zone: 'zone1', kind: 'mint', range: 22, isPointLight: true },
+    { x: 0, y: 12.8, z: -62, color: '#fbbf24', intensity: 1.6, zone: 'zone2', kind: 'amber', range: 36, isPointLight: true, hasShaft: true },
+    { x: -18, y: 7, z: -62, color: '#a78bfa', intensity: 1.0, zone: 'zone2', kind: 'violet' },
+    { x: 18, y: 7, z: -62, color: '#a78bfa', intensity: 1.0, zone: 'zone2', kind: 'violet' },
+    { x: 0, y: 16.5, z: -117, color: '#fbbf24', intensity: 2.5, zone: 'zone3', kind: 'amber', range: 48, isPointLight: true, hasShaft: true },
+    { x: -15, y: 11, z: -118, color: '#ef4444', intensity: 1.0, zone: 'zone3', kind: 'red' },
+    { x: 15, y: 11, z: -118, color: '#ef4444', intensity: 1.0, zone: 'zone3', kind: 'red' },
+    { x: 0, y: 5.2, z: -138, color: '#6ee7b7', intensity: 1.6, zone: 'zone3', kind: 'mint', range: 22, isPointLight: true },
+  ];
+
+  return {
+    operationId: 'op4',
+    colliders: c,
+    waypoints: wpRaw,
+    waypointMap: makeWaypointMap(wpRaw),
+    cores,
+    pickups,
+    spawns,
+    lights,
+    interactables,
+    waterVolumes: [],
+    laserGates: [],
+    holograms: [],
+    extraction: { x: 0, y: 0, z: -138.5, radius: 3.2 },
+    playerSpawn: { x: 0, y: 0, z: -3.2, yaw: 0 },
+    bounds: { minX: -28, maxX: 28, minZ: -143, maxZ: 1 },
+    reactorCenter: { x: 0, y: 8.8, z: -117 },
+    ceilingHeights: { zone1: 14, zone2: 15, zone3: 22 },
+  };
+}
+
+export function buildLevelData(opId: OperationId = 'op1'): LevelDefinition {
+  switch (opId) {
+    case 'op2':
+      return buildOp2();
+    case 'op3':
+      return buildOp3();
+    case 'op4':
+      return buildOp4();
+    case 'op1':
+    default:
+      return buildOp1();
+  }
+}
+
+export function getZoneAt(z: number, opId: OperationId = 'op1'): ZoneId {
+  if (opId === 'op1') {
+    if (z > -44) return 'intake';
+    if (z > -94) return 'archive';
+    return 'reactor';
+  }
+  if (z > -42) return 'zone1';
+  if (z > -90) return 'zone2';
+  return 'zone3';
+}
+
+export function getZoneLabel(zone: ZoneId, opId: OperationId = 'op1'): string {
+  if (opId === 'op1') {
+    switch (zone) {
+      case 'intake':
+      case 'zone1':
+        return 'Zone A · Intake Atrium';
+      case 'archive':
+      case 'zone2':
+        return 'Zone B · Acoustic Archive';
+      case 'reactor':
+      case 'zone3':
+        return 'Zone C · Resonance Reactor';
+    }
+  }
+  if (opId === 'op2') {
+    if (zone === 'zone1' || zone === 'intake') return 'Sector 01 · Sump Entry';
+    if (zone === 'zone2' || zone === 'archive') return 'Sector 02 · Coolant Tanks';
+    return 'Sector 03 · Turbine Hall';
+  }
+  if (opId === 'op3') {
+    if (zone === 'zone1' || zone === 'intake') return 'Wing 01 · Optics Lobby';
+    if (zone === 'zone2' || zone === 'archive') return 'Wing 02 · Mirror Gallery';
+    return 'Wing 03 · Command Vault';
+  }
+  if (zone === 'zone1' || zone === 'intake') return 'Hall 01 · Choir Nave';
+  if (zone === 'zone2' || zone === 'archive') return 'Hall 02 · Resonator Balcony';
+  return 'Hall 03 · Core Sanctum';
+}
