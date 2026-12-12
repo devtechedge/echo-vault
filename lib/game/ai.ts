@@ -385,3 +385,506 @@ export function findPerceivedSound(
   }
   return best;
 }
+
+export function stepEnemies(
+  enemies: EnemyActor[],
+  playerPos: Vec3,
+  playerCrouching: boolean,
+  colliders: AABB[],
+  waypointMap: Map<string, Waypoint>,
+  bus: SoundBus,
+  now: number,
+  dt: number,
+  options?: {
+    maxAttackTokens?: number;
+    difficulty?: DifficultySpec;
+    waterVolumes?: WaterVolume[];
+    jammerActive?: boolean;
+  }
+): EnemyStepResult {
+  const maxAttackTokens = options?.maxAttackTokens ?? options?.difficulty?.maxAttackTokens ?? 3;
+  const dmgMult = options?.difficulty?.enemyDamageMult ?? 1.0;
+  const sightMult = options?.difficulty?.enemySightMult ?? 1.0;
+  const hearingMult = options?.difficulty?.enemyHearingMult ?? 1.0;
+  const waterVolumes = options?.waterVolumes ?? [];
+  const jammerActive = options?.jammerActive ?? false;
+
+  const attacks: EnemyAttackEvent[] = [];
+  let screamerPulse = 0;
+  let reinforceTriggered = false;
+
+  let usedTokens = 0;
+  for (let i = 0; i < enemies.length; i++) {
+    const e = enemies[i];
+    if (e.active && e.state !== 'destroyed' && e.hasAttackToken) usedTokens++;
+  }
+
+  for (let i = 0; i < enemies.length; i++) {
+    const e = enemies[i];
+    if (!e.active) continue;
+    const cfg = ENEMY_SPECS[e.type];
+
+    if (e.hitFlashTimer > 0) e.hitFlashTimer = Math.max(0, e.hitFlashTimer - dt);
+    if (e.shieldFlashTimer > 0) e.shieldFlashTimer = Math.max(0, e.shieldFlashTimer - dt);
+    if (e.scannedTimer > 0) e.scannedTimer = Math.max(0, e.scannedTimer - dt);
+    if (e.attackCooldown > 0) e.attackCooldown = Math.max(0, e.attackCooldown - dt);
+    if (e.specialCooldown > 0) e.specialCooldown = Math.max(0, e.specialCooldown - dt);
+    if (e.empTimer > 0) e.empTimer = Math.max(0, e.empTimer - dt);
+    e.staggerAccum = Math.max(0, e.staggerAccum - dt * 10);
+
+    if (e.state === 'destroyed') {
+      e.destroyTimer = Math.min(1, e.destroyTimer + dt * 2.1);
+      e.hasAttackToken = false;
+      continue;
+    }
+
+    // Wraith optical camo visibility dynamics
+    if (cfg.camo) {
+      const targetAlpha =
+        e.scannedTimer > 0 || e.empTimer > 0 || e.hitFlashTimer > 0 || e.windupTimer > 0 || e.burstRemaining > 0
+          ? 0.96
+          : e.state === 'pursue'
+            ? 0.32
+            : 0.2;
+      e.camoAlpha += (targetAlpha - e.camoAlpha) * Math.min(1, dt * 6);
+    }
+
+    e.stateTimer += dt;
+    e.bobPhase += dt * (Math.hypot(e.vx, e.vz) * 1.6 + 1.2);
+
+    // 1. Visual detection
+    const dx = playerPos.x - e.x;
+    const dz = playerPos.z - e.z;
+    const distToPlayer = Math.hypot(dx, dz);
+    const fwdX = Math.sin(e.yaw);
+    const fwdZ = Math.cos(e.yaw);
+    const dotFov = distToPlayer > 0.01 ? (dx / distToPlayer) * fwdX + (dz / distToPlayer) * fwdZ : 1;
+    const effectiveSight = cfg.sightRange * sightMult * (playerCrouching ? 0.78 : 1.0);
+
+    let canSeePlayer = false;
+    if (distToPlayer < effectiveSight && (dotFov >= cfg.sightFovCos || distToPlayer < 4.8)) {
+      const eyeFrom = { x: e.x, y: e.y + cfg.height * 0.78, z: e.z };
+      const eyeTo = { x: playerPos.x, y: playerPos.y + (playerCrouching ? 0.9 : 1.4), z: playerPos.z };
+      canSeePlayer = hasLineOfSight(eyeFrom, eyeTo, colliders);
+    }
+
+    if (canSeePlayer) {
+      e.alertness = Math.min(1, e.alertness + dt * (distToPlayer < 12 ? 3.5 : 1.9));
+      e.confidence = Math.min(1, e.confidence + dt * 2.2);
+      e.lastSeenPos = { ...playerPos };
+      e.lastSeenTime = now;
+    } else {
+      e.alertness = Math.max(0, e.alertness - dt * 0.22);
+      e.confidence = Math.max(0, e.confidence - dt * 0.14);
+    }
+
+    // 2. Acoustic perception with material attenuation
+    const heard = findPerceivedSound(e, bus, now, colliders, waterVolumes, hearingMult);
+    if (heard && e.state !== 'stunned') {
+      e.lastSoundId = heard.id;
+      const isDecoy = heard.source === 'decoy';
+      if (
+        isDecoy ||
+        e.state === 'patrol' ||
+        e.state === 'search' ||
+        (e.state === 'investigate' && heard.intensity >= 0.7)
+      ) {
+        e.investigatePos = { x: heard.x, y: heard.y, z: heard.z };
+        e.alertness = Math.max(e.alertness, isDecoy ? 0.45 : 0.35);
+        e.confidence = Math.max(e.confidence, heard.source === 'alarm' ? 0.85 : 0.42);
+        if (isDecoy && (e.state === 'pursue' || e.state === 'engage' || e.state === 'reposition')) {
+          if (!canSeePlayer || distToPlayer > 7.5) {
+            e.state = 'investigate';
+            e.stateTimer = 0;
+            e.hasAttackToken = false;
+            e.windupTimer = 0;
+            e.burstRemaining = 0;
+          }
+        } else if (e.state === 'patrol' || e.state === 'search') {
+          e.state = 'investigate';
+          e.stateTimer = 0;
+        }
+      }
+    }
+
+    // 3. Support unit squad comms (Overseer / Bosses) — blocked by Signal Jammer!
+    if (
+      cfg.support &&
+      !jammerActive &&
+      e.empTimer <= 0 &&
+      (e.state === 'engage' || e.state === 'pursue') &&
+      e.specialCooldown <= 0
+    ) {
+      e.specialCooldown = cfg.isBoss ? 8.5 : 10.5;
+      // Alert nearby allies to last known position
+      for (let j = 0; j < enemies.length; j++) {
+        if (j === i) continue;
+        const ally = enemies[j];
+        if (!ally.active || ally.state === 'destroyed' || ally.state === 'stunned') continue;
+        if (Math.hypot(ally.x - e.x, ally.z - e.z) < 28 && e.lastSeenPos) {
+          ally.investigatePos = { ...e.lastSeenPos };
+          ally.alertness = Math.max(ally.alertness, 0.75);
+          if (ally.state === 'patrol' || ally.state === 'search') {
+            ally.state = 'investigate';
+            ally.stateTimer = 0;
+          }
+        }
+      }
+      if (!e.reinforceCalled && (e.type === 'overseer' || (cfg.isBoss && e.bossPhase >= 2))) {
+        e.reinforceCalled = true;
+        reinforceTriggered = true;
+      }
+    }
+
+    // 4. Screamer / Guardian acoustic disruption pulse
+    if (
+      cfg.disruptor &&
+      e.empTimer <= 0 &&
+      canSeePlayer &&
+      distToPlayer < (cfg.isBoss ? 26 : 19) &&
+      e.specialCooldown <= 0 &&
+      e.state === 'engage'
+    ) {
+      e.specialCooldown = cfg.isBoss ? 9.5 : 7.8;
+      screamerPulse = Math.max(screamerPulse, Math.max(0.45, 1 - distToPlayer / 26));
+    }
+
+    // 5. State machine movement intent
+    let moveGoalX: number | null = null;
+    let moveGoalZ: number | null = null;
+    let desiredSpeed = cfg.moveSpeed * (cfg.isBoss ? 1 + (e.bossPhase - 1) * 0.16 : 1);
+
+    switch (e.state) {
+      case 'stunned': {
+        e.vx *= 0.8;
+        e.vz *= 0.8;
+        if (e.empTimer <= 0) {
+          e.state = canSeePlayer ? 'engage' : 'search';
+          e.stateTimer = 0;
+        }
+        break;
+      }
+
+      case 'stagger': {
+        e.vx *= 0.85;
+        e.vz *= 0.85;
+        if (e.stateTimer >= cfg.staggerDuration) {
+          e.state = canSeePlayer ? 'engage' : 'search';
+          e.stateTimer = 0;
+        }
+        break;
+      }
+
+      case 'retreat': {
+        const awayLen = Math.max(0.1, distToPlayer);
+        moveGoalX = e.x - (dx / awayLen) * 6.5;
+        moveGoalZ = e.z - (dz / awayLen) * 6.5;
+        desiredSpeed = cfg.pursueSpeed * 0.95;
+        e.targetYaw = Math.atan2(dx, dz);
+        if (e.stateTimer > 1.8 || distToPlayer > 17) {
+          e.state = canSeePlayer ? 'engage' : 'search';
+          e.stateTimer = 0;
+        }
+        break;
+      }
+
+      case 'patrol': {
+        if (canSeePlayer && e.alertness >= 0.45) {
+          e.state = 'detect';
+          e.stateTimer = 0;
+          e.targetYaw = Math.atan2(dx, dz);
+          break;
+        }
+        if (e.patrolIds.length > 0) {
+          const wpId = e.patrolIds[e.patrolIndex % e.patrolIds.length];
+          const wp = waypointMap.get(wpId);
+          if (wp) {
+            const dWp = Math.hypot(wp.x - e.x, wp.z - e.z);
+            if (dWp < 1.35) {
+              e.patrolIndex = (e.patrolIndex + 1) % e.patrolIds.length;
+            } else {
+              moveGoalX = wp.x;
+              moveGoalZ = wp.z;
+              desiredSpeed = cfg.moveSpeed * 0.72;
+            }
+          }
+        }
+        break;
+      }
+
+      case 'investigate': {
+        if (canSeePlayer && e.alertness >= 0.52) {
+          e.state = 'detect';
+          e.stateTimer = 0;
+          break;
+        }
+        if (e.investigatePos) {
+          const dInv = Math.hypot(e.investigatePos.x - e.x, e.investigatePos.z - e.z);
+          if (dInv > 2.2 && e.stateTimer < 7.5) {
+            moveGoalX = e.investigatePos.x;
+            moveGoalZ = e.investigatePos.z;
+            desiredSpeed = cfg.moveSpeed * 1.02;
+          } else {
+            e.state = 'search';
+            e.stateTimer = 0;
+          }
+        } else {
+          e.state = 'search';
+          e.stateTimer = 0;
+        }
+        break;
+      }
+
+      case 'search': {
+        if (canSeePlayer) {
+          e.state = 'detect';
+          e.stateTimer = 0;
+          break;
+        }
+        e.targetYaw = e.yaw + Math.sin(e.stateTimer * 2.1) * 0.9;
+        if (e.stateTimer > 4.2) {
+          e.state = 'patrol';
+          e.stateTimer = 0;
+          e.investigatePos = null;
+        }
+        break;
+      }
+
+      case 'detect': {
+        e.targetYaw = Math.atan2(dx, dz);
+        if (e.stateTimer > 0.35) {
+          e.state = canSeePlayer && distToPlayer <= cfg.preferredRangeMax ? 'engage' : 'pursue';
+          e.stateTimer = 0;
+        }
+        break;
+      }
+
+      case 'pursue': {
+        if (canSeePlayer && distToPlayer <= cfg.preferredRangeMax && distToPlayer >= cfg.preferredRangeMin * 0.65) {
+          e.state = 'engage';
+          e.stateTimer = 0;
+          break;
+        }
+        if (!canSeePlayer && now - e.lastSeenTime > 5.8) {
+          e.state = 'search';
+          e.stateTimer = 0;
+          e.hasAttackToken = false;
+          break;
+        }
+        const goal = canSeePlayer ? playerPos : e.lastSeenPos;
+        if (goal) {
+          moveGoalX = goal.x;
+          moveGoalZ = goal.z;
+          desiredSpeed = cfg.pursueSpeed * (cfg.isBoss ? 1 + (e.bossPhase - 1) * 0.14 : 1);
+          if ((e.type === 'lurker' || e.type === 'wraith') && distToPlayer < 17) {
+            const perpX = -dz / Math.max(1, distToPlayer);
+            const perpZ = dx / Math.max(1, distToPlayer);
+            moveGoalX += perpX * e.strafeDir * 4.1;
+            moveGoalZ += perpZ * e.strafeDir * 4.1;
+          }
+        }
+        break;
+      }
+
+      case 'engage': {
+        e.targetYaw = Math.atan2(dx, dz);
+        if (!canSeePlayer) {
+          e.hasAttackToken = false;
+          e.windupTimer = 0;
+          e.burstRemaining = 0;
+          e.state = 'pursue';
+          e.stateTimer = 0;
+          break;
+        }
+
+        if (distToPlayer > cfg.preferredRangeMax + 4.5) {
+          e.hasAttackToken = false;
+          e.state = 'pursue';
+          e.stateTimer = 0;
+          break;
+        }
+
+        if (e.type === 'bulwark' || cfg.isBoss) {
+          if (distToPlayer > cfg.preferredRangeMin + 1.5) {
+            moveGoalX = playerPos.x;
+            moveGoalZ = playerPos.z;
+            desiredSpeed = cfg.moveSpeed * (cfg.isBoss ? 0.72 + (e.bossPhase - 1) * 0.14 : 0.65);
+          }
+        } else if (e.type === 'lurker' || e.type === 'wraith') {
+          const perpX = -dz / Math.max(1, distToPlayer);
+          const perpZ = dx / Math.max(1, distToPlayer);
+          moveGoalX = e.x + perpX * e.strafeDir * 3.8;
+          moveGoalZ = e.z + perpZ * e.strafeDir * 3.8;
+          desiredSpeed = cfg.pursueSpeed * 0.85;
+          if (e.stateTimer > 2.0) {
+            e.strafeDir *= -1;
+            e.state = 'reposition';
+            e.stateTimer = 0;
+          }
+        } else {
+          e.repositionTimer -= dt;
+          if (e.repositionTimer <= 0 && e.burstRemaining === 0 && e.windupTimer === 0) {
+            e.repositionTimer = 3.2 + Math.random() * 1.8;
+            e.strafeDir *= -1;
+            e.state = 'reposition';
+            e.stateTimer = 0;
+          }
+        }
+
+        const phaseAttackScale = cfg.isBoss ? 1 - (e.bossPhase - 1) * 0.18 : 1;
+        if (e.attackCooldown <= 0 && e.burstRemaining === 0 && e.windupTimer === 0) {
+          if (e.hasAttackToken || usedTokens < maxAttackTokens || cfg.isBoss) {
+            if (!e.hasAttackToken && !cfg.isBoss) {
+              e.hasAttackToken = true;
+              usedTokens++;
+            }
+            e.windupTimer = cfg.windupTime * phaseAttackScale;
+          }
+        }
+
+        if (e.windupTimer > 0) {
+          e.windupTimer -= dt;
+          if (e.windupTimer <= 0) {
+            e.windupTimer = 0;
+            e.burstRemaining = cfg.burstCount + (cfg.isBoss && e.bossPhase === 3 ? 2 : 0);
+            e.burstTimer = 0;
+          }
+        }
+
+        if (e.burstRemaining > 0) {
+          e.burstTimer -= dt;
+          if (e.burstTimer <= 0) {
+            e.burstRemaining--;
+            e.burstTimer = cfg.burstSpacing * phaseAttackScale;
+            const hitChance =
+              e.type === 'lurker' || e.type === 'wraith'
+                ? 0.72
+                : Math.max(0.28, 0.78 - distToPlayer * 0.017);
+            const hitPlayer = Math.random() < hitChance;
+            attacks.push({
+              enemyId: e.id,
+              enemyType: e.type,
+              from: { x: e.x + fwdX * 0.55, y: e.y + cfg.height * 0.72, z: e.z + fwdZ * 0.55 },
+              to: {
+                x: playerPos.x + (hitPlayer ? 0 : (Math.random() - 0.5) * 1.4),
+                y: playerPos.y + 1.25 + (hitPlayer ? 0 : (Math.random() - 0.5) * 0.7),
+                z: playerPos.z + (hitPlayer ? 0 : (Math.random() - 0.5) * 1.4),
+              },
+              damage: Math.max(1, Math.round(cfg.attackDamage * dmgMult * (cfg.isBoss ? 1 + (e.bossPhase - 1) * 0.12 : 1))),
+              hitPlayer,
+            });
+            if (e.burstRemaining === 0) {
+              e.attackCooldown = cfg.attackInterval * phaseAttackScale * (0.85 + Math.random() * 0.3);
+              e.hasAttackToken = false;
+            }
+          }
+        }
+        break;
+      }
+
+      case 'reposition': {
+        const perpX = -dz / Math.max(1, distToPlayer);
+        const perpZ = dx / Math.max(1, distToPlayer);
+        moveGoalX = e.x + perpX * e.strafeDir * 4.5;
+        moveGoalZ = e.z + perpZ * e.strafeDir * 4.5;
+        desiredSpeed = e.type === 'lurker' || e.type === 'wraith' ? cfg.pursueSpeed * 0.92 : cfg.moveSpeed * 1.05;
+        e.targetYaw = Math.atan2(dx, dz);
+        if (e.stateTimer > (e.type === 'lurker' ? 0.9 : 1.25)) {
+          e.state = canSeePlayer ? 'engage' : 'pursue';
+          e.stateTimer = 0;
+        }
+        break;
+      }
+    }
+
+    // Apply steering + separation
+    if (moveGoalX !== null && moveGoalZ !== null) {
+      let mx = moveGoalX - e.x;
+      let mz = moveGoalZ - e.z;
+      const md = Math.hypot(mx, mz);
+      if (md > 0.2) {
+        mx /= md;
+        mz /= md;
+      } else {
+        mx = 0;
+        mz = 0;
+      }
+      for (let j = 0; j < enemies.length; j++) {
+        if (j === i) continue;
+        const o = enemies[j];
+        if (!o.active || o.state === 'destroyed') continue;
+        const sx = e.x - o.x;
+        const sz = e.z - o.z;
+        const sd = Math.hypot(sx, sz);
+        const minSep = cfg.radius + ENEMY_SPECS[o.type].radius + 0.65;
+        if (sd > 0.01 && sd < minSep) {
+          const push = (minSep - sd) / minSep;
+          mx += (sx / sd) * push * 1.4;
+          mz += (sz / sd) * push * 1.4;
+        }
+      }
+      const norm = Math.hypot(mx, mz);
+      if (norm > 0.01) {
+        mx /= norm;
+        mz /= norm;
+      }
+      e.vx = mx * desiredSpeed;
+      e.vz = mz * desiredSpeed;
+      if (e.state !== 'engage' && e.state !== 'detect' && e.state !== 'reposition' && e.state !== 'search') {
+        e.targetYaw = Math.atan2(e.vx, e.vz);
+      }
+    } else {
+      e.vx *= Math.max(0, 1 - dt * 10);
+      e.vz *= Math.max(0, 1 - dt * 10);
+    }
+
+    const turnRate = e.type === 'bulwark' ? 2.1 : cfg.isBoss ? 2.5 : e.type === 'lurker' || e.type === 'wraith' ? 7.5 : 5.2;
+    e.yaw = normalizeAngle(lerpAngle(e.yaw, e.targetYaw, Math.min(1, dt * turnRate)));
+
+    const moved = moveActorWithCollisions(
+      e.x,
+      e.y,
+      e.z,
+      e.vx,
+      0,
+      e.vz,
+      cfg.radius,
+      cfg.height,
+      dt,
+      14,
+      0.45,
+      colliders
+    );
+    e.x = moved.x;
+    e.y = moved.y;
+    e.z = moved.z;
+
+    if (moved.hitWall && (e.state === 'reposition' || e.state === 'pursue')) {
+      e.strafeDir *= -1;
+    }
+  }
+
+  return { attacks, screamerPulse, reinforceTriggered };
+}
+
+export function getHighestAlert(enemies: EnemyActor[]): 'clear' | 'investigate' | 'combat' {
+  let alert: 'clear' | 'investigate' | 'combat' = 'clear';
+  for (let i = 0; i < enemies.length; i++) {
+    const e = enemies[i];
+    if (!e.active || e.state === 'destroyed') continue;
+    if (
+      e.state === 'engage' ||
+      e.state === 'pursue' ||
+      e.state === 'detect' ||
+      e.state === 'reposition' ||
+      e.state === 'retreat' ||
+      e.state === 'stagger'
+    ) {
+      return 'combat';
+    }
+    if (e.state === 'investigate' || e.state === 'search') {
+      alert = 'investigate';
+    }
+  }
+  return alert;
+}
