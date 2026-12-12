@@ -269,3 +269,114 @@ export function computeMissionSnapshot(input: MissionProgressInput): MissionSnap
     bossPhase: bossActor ? bossActor.bossPhase : 1,
   };
 }
+
+export interface ScoreParams {
+  won: boolean;
+  timeSeconds: number;
+  shotsFired: number;
+  shotsHit: number;
+  coresCollected: number;
+  kills: number;
+  damageTaken: number;
+  killScore: number;
+  optionalDone?: number;
+  difficultyScoreMult?: number;
+}
+
+export function calculateFinalScore(params: ScoreParams): {
+  score: number;
+  accuracy: number;
+  rank: string;
+} {
+  const accuracy = params.shotsFired > 0 ? Math.min(1, params.shotsHit / params.shotsFired) : 0;
+  const coreBonus = params.coresCollected * 1000;
+  const accuracyBonus = Math.round(accuracy * 1500);
+  const victoryBonus = params.won ? 2000 : 0;
+  const optionalBonus = (params.optionalDone ?? 0) * 350;
+  const timeBonus = params.won ? Math.max(0, Math.round((600 - params.timeSeconds) * 4)) : 0;
+  const damagePenalty = Math.round(params.damageTaken * 5);
+
+  const rawScore = Math.max(
+    0,
+    params.killScore + coreBonus + accuracyBonus + victoryBonus + optionalBonus + timeBonus - damagePenalty
+  );
+  const score = Math.round(rawScore * (params.difficultyScoreMult ?? 1.0));
+
+  let rank = 'C';
+  if (!params.won) {
+    rank = params.coresCollected >= 2 ? 'B-' : 'C';
+  } else if (score >= 9600) {
+    rank = 'S';
+  } else if (score >= 7800) {
+    rank = 'A';
+  } else if (score >= 5900) {
+    rank = 'B';
+  }
+
+  return {
+    score,
+    accuracy: Math.round(accuracy * 100),
+    rank,
+  };
+}
+
+export function calculateMissionRewards(params: {
+  operationId: OperationId;
+  won: boolean;
+  difficulty: DifficultyId;
+  kills: number;
+  optionalDone: number;
+  intelCount: number;
+  resourceMult: number;
+}) {
+  const op = OPERATION_MAP[params.operationId];
+  const baseSalvage = params.won ? op.baseRewardSalvage : Math.round(op.baseRewardSalvage * 0.3);
+  const baseCredits = params.won ? op.baseRewardCredits : Math.round(op.baseRewardCredits * 0.3);
+  const baseXp = params.won ? op.baseRewardXp : Math.round(op.baseRewardXp * 0.35);
+
+  const salvageEarned = Math.round(
+    (baseSalvage + params.kills * 12 + params.optionalDone * 20) * params.resourceMult
+  );
+  const creditsEarned = Math.round(
+    (baseCredits + params.optionalDone * 18 + params.intelCount * 22) * params.resourceMult
+  );
+  const xpEarned = Math.round(
+    (baseXp + params.kills * 25 + params.optionalDone * 40) * params.resourceMult
+  );
+
+  return { salvageEarned, creditsEarned, xpEarned };
+}
+
+export function loadBestScore(): BestScoreRecord | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(BEST_SCORE_STORAGE_KEY);
+    if (!raw) return null;
+    return normalizeBestScore(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
+export function saveBestScore(record: BestScoreRecord): boolean {
+  if (typeof window === 'undefined') return false;
+  const safe = normalizeBestScore(record);
+  if (!safe) return false;
+  const current = loadBestScore();
+  if (current && current.score >= safe.score) return false;
+  try {
+    window.localStorage.setItem(BEST_SCORE_STORAGE_KEY, JSON.stringify(safe));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function clearBestScoreStorage(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(BEST_SCORE_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+}
