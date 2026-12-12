@@ -246,3 +246,174 @@ export function sanitizeProfile(raw: unknown, legacyBest?: BestScoreRecord | nul
     legacyBestScore: normalizeBestScore(p.legacyBestScore) ?? legacyBest ?? null,
   };
 }
+
+export function loadProfile(): PlayerProfile {
+  if (typeof window === 'undefined') return createDefaultProfile();
+  let legacyBest: BestScoreRecord | null = null;
+  try {
+    const legacyRaw = window.localStorage.getItem(LEGACY_BEST_SCORE_KEY);
+    if (legacyRaw) legacyBest = normalizeBestScore(JSON.parse(legacyRaw));
+  } catch {
+    legacyBest = null;
+  }
+
+  try {
+    const raw = window.localStorage.getItem(PROFILE_STORAGE_KEY);
+    if (!raw) {
+      const migrated = createDefaultProfile();
+      migrated.legacyBestScore = legacyBest;
+      return migrated;
+    }
+    return sanitizeProfile(JSON.parse(raw), legacyBest);
+  } catch {
+    return sanitizeProfile(null, legacyBest);
+  }
+}
+
+export function saveProfile(profile: PlayerProfile): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(profile));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function clearProfileStorage(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(PROFILE_STORAGE_KEY);
+    window.localStorage.removeItem(LEGACY_BEST_SCORE_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+export function computePlayerStats(skills: SkillLevels) {
+  return {
+    maxHp: PLAYER_CONSTANTS.maxHp + skills.survival_hull * 15,
+    maxArmor: PLAYER_CONSTANTS.maxArmor + skills.survival_hull * 15,
+    speedMult: 1 + skills.survival_mobility * 0.06,
+    waterDragMult: Math.max(0.45, 0.7 - skills.survival_mobility * 0.08),
+    pickupMult: 1 + skills.survival_regen * 0.2,
+    scannerRadius: PLAYER_CONSTANTS.scannerRadius * (1 + skills.tactical_scanner * 0.15),
+    scannerCooldown: PLAYER_CONSTANTS.scannerCooldown * Math.max(0.55, 1 - skills.tactical_scanner * 0.12),
+    noiseMult: Math.max(0.45, 1 - skills.tactical_stealth * 0.16),
+    gadgetBonusCharges: skills.tactical_gadgets,
+    gadgetCooldownMult: Math.max(0.55, 1 - skills.tactical_gadgets * 0.12),
+  };
+}
+
+export function canUnlockWeapon(profile: PlayerProfile, weaponId: WeaponId): boolean {
+  const spec = WEAPON_SPECS[weaponId];
+  return (
+    !profile.unlockedWeapons.includes(weaponId) &&
+    profile.salvage >= spec.unlockCostSalvage &&
+    profile.credits >= spec.unlockCostCredits
+  );
+}
+
+export function canUnlockAttachment(profile: PlayerProfile, attId: AttachmentId): boolean {
+  const spec = ATTACHMENT_MAP[attId];
+  return (
+    !profile.unlockedAttachments.includes(attId) && profile.salvage >= spec.costSalvage
+  );
+}
+
+export function canUnlockGadget(profile: PlayerProfile, gadgetId: GadgetId): boolean {
+  const spec = GADGET_MAP[gadgetId];
+  return (
+    !profile.unlockedGadgets.includes(gadgetId) && profile.salvage >= spec.costSalvage
+  );
+}
+
+export function getSkillUpgradeCost(skillId: keyof SkillLevels, currentRank: number): number {
+  const node = SKILL_NODES.find((s) => s.id === skillId);
+  if (!node) return 9999;
+  return Math.round(node.baseCostCredits * (1 + currentRank * 0.55));
+}
+
+export function isOperationUnlocked(profile: PlayerProfile, opId: OperationId): boolean {
+  if (profile.showcaseUnlockAll) return true;
+  return profile.unlockedOps.includes(opId);
+}
+
+export function applyMissionRewards(
+  profile: PlayerProfile,
+  params: {
+    opId: OperationId;
+    won: boolean;
+    score: number;
+    rank: string;
+    timeSeconds: number;
+    accuracy: number;
+    cores: number;
+    kills: number;
+    optionalDone: number;
+    intelUnlocked: string[];
+    salvageEarned: number;
+    creditsEarned: number;
+    xpEarned: number;
+    difficulty: DifficultyId;
+    choirChoice: 'purge' | 'contain' | null;
+  }
+): { nextProfile: PlayerProfile; leveledUp: boolean; isNewBest: boolean; nextOpId: OperationId | null } {
+  const opMeta = OPERATION_MAP[params.opId];
+  const prevRec = profile.opRecords[params.opId];
+  const isNewBest = !prevRec || params.score > prevRec.bestScore;
+
+  const newXp = profile.xp + params.xpEarned;
+  const newLevel = Math.max(1, 1 + Math.floor(newXp / 350));
+  const leveledUp = newLevel > profile.level;
+
+  const unlockedOps = [...profile.unlockedOps];
+  let nextOpId: OperationId | null = null;
+  if (params.won && opMeta.nextOpId) {
+    nextOpId = opMeta.nextOpId;
+    if (!unlockedOps.includes(opMeta.nextOpId)) {
+      unlockedOps.push(opMeta.nextOpId);
+    }
+  }
+
+  const opRecords: PlayerProfile['opRecords'] = { ...profile.opRecords };
+  opRecords[params.opId] = {
+    completed: prevRec?.completed === true || params.won,
+    bestScore: Math.max(prevRec?.bestScore ?? 0, params.score),
+    bestRank: isNewBest ? params.rank : prevRec?.bestRank ?? params.rank,
+    bestTimeSeconds:
+      !prevRec || params.won && (prevRec.bestTimeSeconds === 0 || params.timeSeconds < prevRec.bestTimeSeconds)
+        ? Math.round(params.timeSeconds)
+        : prevRec.bestTimeSeconds,
+    bestAccuracy: Math.max(prevRec?.bestAccuracy ?? 0, params.accuracy),
+    optionalDone: Math.max(prevRec?.optionalDone ?? 0, params.optionalDone),
+    intelFound: Math.max(prevRec?.intelFound ?? 0, params.intelUnlocked.length),
+    difficulty: params.difficulty,
+  };
+
+  const legacyBestScore =
+    !profile.legacyBestScore || params.score > profile.legacyBestScore.score
+      ? {
+          score: params.score,
+          timeSeconds: Math.round(params.timeSeconds),
+          accuracy: params.accuracy,
+          rank: params.rank,
+          cores: params.cores,
+          kills: params.kills,
+        }
+      : profile.legacyBestScore;
+
+  const nextProfile: PlayerProfile = {
+    ...profile,
+    salvage: profile.salvage + params.salvageEarned,
+    credits: profile.credits + params.creditsEarned,
+    xp: newXp,
+    level: newLevel,
+    unlockedOps,
+    opRecords,
+    intelIds: Array.from(new Set([...profile.intelIds, ...params.intelUnlocked])),
+    choirChoice: params.choirChoice ?? profile.choirChoice,
+    legacyBestScore,
+  };
+
+  return { nextProfile, leveledUp, isNewBest, nextOpId };
+}
