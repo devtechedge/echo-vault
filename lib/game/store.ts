@@ -183,3 +183,190 @@ interface GameStore {
   };
   resetProfile: () => void;
 }
+
+export const useGameStore = create<GameStore>((set, get) => ({
+  hud: INITIAL_HUD,
+  settings: DEFAULT_SETTINGS,
+  profile: createDefaultProfile(),
+  selectedOpId: 'op1',
+  bestScore: null,
+  settingsOpen: false,
+  briefingOpen: false,
+  hubOpen: false,
+  hubTab: 'operations',
+  weaponWheelOpen: false,
+  ready: false,
+  setHud: (hud) => set({ hud }),
+  updateSettings: (patch) =>
+    set((state) => {
+      const next = sanitizeSettings({ ...state.settings, ...patch });
+      if (typeof window !== 'undefined') {
+        try {
+          window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+      }
+      return { settings: next };
+    }),
+  resetSettings: () => {
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.removeItem(SETTINGS_STORAGE_KEY);
+      } catch {
+        // ignore
+      }
+    }
+    set({ settings: DEFAULT_SETTINGS });
+  },
+  setBestScore: (bestScore) => set({ bestScore }),
+  clearBestScore: () => {
+    clearBestScoreStorage();
+    set({ bestScore: null });
+  },
+  setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
+  setBriefingOpen: (briefingOpen) => set({ briefingOpen }),
+  setHubOpen: (hubOpen, tab) => set((s) => ({ hubOpen, hubTab: tab ?? s.hubTab })),
+  setHubTab: (hubTab) => set({ hubTab }),
+  setWeaponWheelOpen: (weaponWheelOpen) => set({ weaponWheelOpen }),
+  setReady: (ready) => set({ ready }),
+  hydrateClient: () => {
+    const profile = loadProfile();
+    set({
+      settings: loadSavedSettings(),
+      bestScore: loadBestScore() ?? profile.legacyBestScore,
+      profile,
+    });
+  },
+  selectOperation: (selectedOpId) => set({ selectedOpId }),
+  setDifficulty: (difficulty) =>
+    set((state) => {
+      const profile = { ...state.profile, difficulty };
+      saveProfile(profile);
+      return { profile };
+    }),
+  toggleShowcaseUnlock: () =>
+    set((state) => {
+      const profile = { ...state.profile, showcaseUnlockAll: !state.profile.showcaseUnlockAll };
+      saveProfile(profile);
+      return { profile };
+    }),
+  unlockWeapon: (weaponId) =>
+    set((state) => {
+      if (!canUnlockWeapon(state.profile, weaponId)) return state;
+      const spec = WEAPON_SPECS[weaponId];
+      const profile: PlayerProfile = {
+        ...state.profile,
+        salvage: state.profile.salvage - spec.unlockCostSalvage,
+        credits: state.profile.credits - spec.unlockCostCredits,
+        unlockedWeapons: [...state.profile.unlockedWeapons, weaponId],
+      };
+      saveProfile(profile);
+      return { profile };
+    }),
+  unlockAttachment: (attId) =>
+    set((state) => {
+      if (!canUnlockAttachment(state.profile, attId)) return state;
+      const spec = ATTACHMENT_MAP[attId];
+      const profile: PlayerProfile = {
+        ...state.profile,
+        salvage: state.profile.salvage - spec.costSalvage,
+        unlockedAttachments: [...state.profile.unlockedAttachments, attId],
+      };
+      saveProfile(profile);
+      return { profile };
+    }),
+  equipAttachment: (weaponId, slot, attId) =>
+    set((state) => {
+      if (attId !== 'none' && !state.profile.unlockedAttachments.includes(attId) && !state.profile.showcaseUnlockAll) {
+        return state;
+      }
+      const nextConfigs = {
+        ...state.profile.weaponConfigs,
+        [weaponId]: {
+          ...state.profile.weaponConfigs[weaponId],
+          [slot]: attId,
+        },
+      };
+      const profile: PlayerProfile = { ...state.profile, weaponConfigs: nextConfigs };
+      saveProfile(profile);
+      return { profile };
+    }),
+  equipWeaponSlot: (slot, weaponId) =>
+    set((state) => {
+      if (!state.profile.unlockedWeapons.includes(weaponId) && !state.profile.showcaseUnlockAll) return state;
+      const primaryWeapon = slot === 'primary' ? weaponId : state.profile.primaryWeapon;
+      const secondaryWeapon = slot === 'secondary' ? weaponId : state.profile.secondaryWeapon;
+      const profile: PlayerProfile = { ...state.profile, primaryWeapon, secondaryWeapon };
+      saveProfile(profile);
+      return { profile };
+    }),
+  unlockGadget: (gadgetId) =>
+    set((state) => {
+      if (!canUnlockGadget(state.profile, gadgetId)) return state;
+      const spec = GADGET_MAP[gadgetId];
+      const profile: PlayerProfile = {
+        ...state.profile,
+        salvage: state.profile.salvage - spec.costSalvage,
+        unlockedGadgets: [...state.profile.unlockedGadgets, gadgetId],
+      };
+      saveProfile(profile);
+      return { profile };
+    }),
+  equipGadgetSlot: (slotIdx, gadgetId) =>
+    set((state) => {
+      if (!state.profile.unlockedGadgets.includes(gadgetId) && !state.profile.showcaseUnlockAll) return state;
+      const equippedGadgets: [GadgetId, GadgetId] = [...state.profile.equippedGadgets] as [GadgetId, GadgetId];
+      equippedGadgets[slotIdx] = gadgetId;
+      const profile: PlayerProfile = { ...state.profile, equippedGadgets };
+      saveProfile(profile);
+      return { profile };
+    }),
+  upgradeSkill: (skillId) =>
+    set((state) => {
+      const node = SKILL_NODES.find((s) => s.id === skillId);
+      if (!node) return state;
+      const curr = state.profile.skills[skillId];
+      if (curr >= node.maxRank) return state;
+      const cost = getSkillUpgradeCost(skillId, curr);
+      if (state.profile.credits < cost) return state;
+      const profile: PlayerProfile = {
+        ...state.profile,
+        credits: state.profile.credits - cost,
+        skills: { ...state.profile.skills, [skillId]: curr + 1 },
+      };
+      saveProfile(profile);
+      return { profile };
+    }),
+  recordMissionOutcome: (outcome) => {
+    const res = applyMissionRewards(get().profile, {
+      opId: outcome.operationId,
+      won: outcome.won,
+      score: outcome.score,
+      rank: outcome.rank,
+      timeSeconds: outcome.timeSeconds,
+      accuracy: outcome.accuracy,
+      cores: outcome.coresCollected,
+      kills: outcome.kills,
+      optionalDone: outcome.optionalDone,
+      intelUnlocked: outcome.intelUnlocked,
+      salvageEarned: outcome.salvageEarned,
+      creditsEarned: outcome.creditsEarned,
+      xpEarned: outcome.xpEarned,
+      difficulty: outcome.difficulty,
+      choirChoice: outcome.choirChoice,
+    });
+    saveProfile(res.nextProfile);
+    set({
+      profile: res.nextProfile,
+      bestScore: res.nextProfile.legacyBestScore,
+    });
+    return { leveledUp: res.leveledUp, isNewBest: res.isNewBest, nextOpId: res.nextOpId };
+  },
+  resetProfile: () => {
+    clearProfileStorage();
+    const fresh = createDefaultProfile();
+    saveProfile(fresh);
+    set({ profile: fresh, bestScore: null, selectedOpId: 'op1' });
+  },
+}));
