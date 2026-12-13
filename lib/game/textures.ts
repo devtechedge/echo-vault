@@ -280,3 +280,289 @@ function createBrushedMetalTexture(maxAniso: number, baseHex: string, streakAlph
   }
   return finalizeTexture(c, true, maxAniso, 1, 1);
 }
+
+function createContactShadowTexture() {
+  const size = 128;
+  const [c, ctx] = makeCanvas(size, size);
+  const g = ctx.createRadialGradient(size / 2, size / 2, 4, size / 2, size / 2, size / 2);
+  g.addColorStop(0, 'rgba(0,0,0,0.62)');
+  g.addColorStop(0.55, 'rgba(0,0,0,0.28)');
+  g.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+export function createMaterialLibrary(
+  renderer: THREE.WebGLRenderer,
+  isSoftwareGl: boolean
+): MaterialLibrary {
+  const maxAniso = renderer.capabilities.getMaxAnisotropy();
+  const concrete = createConcreteTextures(maxAniso);
+  const floor = createFloorTextures(maxAniso);
+  const baffle = createBaffleTextures(maxAniso);
+  const hazardMap = createHazardTexture(maxAniso);
+  const steelMap = createBrushedMetalTexture(maxAniso, '#36414c', 0.09);
+  const copperMap = createBrushedMetalTexture(maxAniso, '#8c5a3c', 0.12);
+  const shadowMap = createContactShadowTexture();
+
+  const textures: THREE.Texture[] = [
+    concrete.map,
+    concrete.bumpMap,
+    floor.map,
+    floor.bumpMap,
+    baffle.map,
+    baffle.bumpMap,
+    hazardMap,
+    steelMap,
+    copperMap,
+    shadowMap,
+  ];
+
+  const materials: THREE.Material[] = [];
+  const reg = <T extends THREE.Material>(m: T): T => {
+    materials.push(m);
+    return m;
+  };
+
+  const lib: MaterialLibrary = {
+    concrete: reg(
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: concrete.map,
+        bumpMap: concrete.bumpMap,
+        bumpScale: 0.06,
+        roughness: 0.86,
+        metalness: 0.08,
+      })
+    ),
+    concreteDark: reg(
+      new THREE.MeshStandardMaterial({
+        color: 0xaab4be,
+        map: concrete.map,
+        bumpMap: concrete.bumpMap,
+        bumpScale: 0.07,
+        roughness: 0.88,
+        metalness: 0.12,
+      })
+    ),
+    floor: reg(
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: floor.map,
+        bumpMap: floor.bumpMap,
+        bumpScale: 0.045,
+        roughness: 0.62,
+        metalness: 0.35,
+      })
+    ),
+    grate: reg(
+      new THREE.MeshStandardMaterial({
+        color: 0x7c8f9f,
+        map: steelMap,
+        roughness: 0.46,
+        metalness: 0.65,
+      })
+    ),
+    steel: reg(
+      new THREE.MeshStandardMaterial({
+        color: 0xcbd5df,
+        map: steelMap,
+        roughness: 0.42,
+        metalness: 0.78,
+      })
+    ),
+    steelBrushed: reg(
+      new THREE.MeshStandardMaterial({
+        color: 0x9aa8b6,
+        map: steelMap,
+        roughness: 0.28,
+        metalness: 0.88,
+      })
+    ),
+    copper: reg(
+      new THREE.MeshStandardMaterial({
+        color: 0xe6c7b2,
+        map: copperMap,
+        roughness: 0.38,
+        metalness: 0.82,
+      })
+    ),
+    baffle: reg(
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: baffle.map,
+        bumpMap: baffle.bumpMap,
+        bumpScale: 0.09,
+        roughness: 0.82,
+        metalness: 0.18,
+      })
+    ),
+    waterWall: reg(
+      new THREE.MeshStandardMaterial({
+        color: 0x3b5870,
+        map: concrete.map,
+        bumpMap: concrete.bumpMap,
+        bumpScale: 0.06,
+        roughness: 0.56,
+        metalness: 0.25,
+      })
+    ),
+    obsidian: reg(
+      new THREE.MeshStandardMaterial({
+        color: 0x1c2030,
+        map: steelMap,
+        roughness: 0.2,
+        metalness: 0.72,
+      })
+    ),
+    cathedral: reg(
+      new THREE.MeshStandardMaterial({
+        color: 0x3e3230,
+        map: concrete.map,
+        bumpMap: concrete.bumpMap,
+        bumpScale: 0.075,
+        roughness: 0.82,
+        metalness: 0.18,
+      })
+    ),
+    waterSurface: reg(
+      new THREE.MeshStandardMaterial({
+        color: 0x1d6fa5,
+        emissive: new THREE.Color('#0c4a6e'),
+        emissiveIntensity: 0.45,
+        roughness: 0.14,
+        metalness: 0.55,
+        transparent: true,
+        opacity: 0.58,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    ),
+    hazard: reg(
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: hazardMap,
+        roughness: 0.58,
+        metalness: 0.35,
+      })
+    ),
+    glass: reg(
+      new THREE.MeshPhysicalMaterial({
+        color: 0x8de4f0,
+        roughness: 0.1,
+        metalness: 0.05,
+        transparent: true,
+        opacity: isSoftwareGl ? 0.32 : 0.28,
+        transmission: isSoftwareGl ? 0 : 0.55,
+        depthWrite: false,
+      })
+    ),
+    console: reg(
+      new THREE.MeshStandardMaterial({
+        color: 0x26323d,
+        map: steelMap,
+        roughness: 0.36,
+        metalness: 0.65,
+      })
+    ),
+    extraction: reg(
+      new THREE.MeshStandardMaterial({
+        color: 0x293b3c,
+        map: steelMap,
+        roughness: 0.35,
+        metalness: 0.7,
+        emissive: new THREE.Color('#134e4a'),
+        emissiveIntensity: 0.45,
+      })
+    ),
+    emissiveAmber: reg(
+      new THREE.MeshStandardMaterial({
+        color: 0xffd27a,
+        emissive: new THREE.Color('#f59e0b'),
+        emissiveIntensity: 2.2,
+        roughness: 0.25,
+        metalness: 0.1,
+      })
+    ),
+    emissiveCyan: reg(
+      new THREE.MeshStandardMaterial({
+        color: 0xa5f3fc,
+        emissive: new THREE.Color('#22d3ee'),
+        emissiveIntensity: 2.2,
+        roughness: 0.2,
+        metalness: 0.1,
+      })
+    ),
+    emissiveBlue: reg(
+      new THREE.MeshStandardMaterial({
+        color: 0x93c5fd,
+        emissive: new THREE.Color('#38bdf8'),
+        emissiveIntensity: 2.2,
+        roughness: 0.2,
+        metalness: 0.1,
+      })
+    ),
+    emissiveViolet: reg(
+      new THREE.MeshStandardMaterial({
+        color: 0xddd6fe,
+        emissive: new THREE.Color('#a78bfa'),
+        emissiveIntensity: 2.2,
+        roughness: 0.2,
+        metalness: 0.1,
+      })
+    ),
+    emissiveRed: reg(
+      new THREE.MeshStandardMaterial({
+        color: 0xfca5a5,
+        emissive: new THREE.Color('#ef4444'),
+        emissiveIntensity: 2.4,
+        roughness: 0.2,
+        metalness: 0.1,
+      })
+    ),
+    emissiveMint: reg(
+      new THREE.MeshStandardMaterial({
+        color: 0xd1fae5,
+        emissive: new THREE.Color('#6ee7b7'),
+        emissiveIntensity: 2.4,
+        roughness: 0.2,
+        metalness: 0.1,
+      })
+    ),
+    emissiveWhite: reg(
+      new THREE.MeshStandardMaterial({
+        color: 0xf0f7ff,
+        emissive: new THREE.Color('#d9ecff'),
+        emissiveIntensity: 1.9,
+        roughness: 0.2,
+        metalness: 0.05,
+      })
+    ),
+    laser: reg(
+      new THREE.MeshBasicMaterial({
+        color: 0xff2e54,
+        transparent: true,
+        opacity: 0.85,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    ),
+    contactShadow: reg(
+      new THREE.MeshBasicMaterial({
+        map: shadowMap,
+        transparent: true,
+        depthWrite: false,
+        opacity: 0.7,
+      })
+    ),
+    dispose: () => {
+      textures.forEach((t) => t.dispose());
+      materials.forEach((m) => m.dispose());
+    },
+  };
+
+  return lib;
+}
