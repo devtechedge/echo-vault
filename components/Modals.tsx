@@ -451,3 +451,493 @@ export const BriefingModal: React.FC<{
     </div>
   );
 };
+
+export const SettingsModal: React.FC<{
+  settings: GameSettings;
+  bestScore: BestScoreRecord | null;
+  onUpdate: (patch: Partial<GameSettings>) => void;
+  onReset: () => void;
+  onClearBestScore: () => void;
+  onResetProfile: () => void;
+  onCalibrateGyro: () => void;
+  onClose: () => void;
+}> = ({
+  settings,
+  bestScore,
+  onUpdate,
+  onReset,
+  onClearBestScore,
+  onResetProfile,
+  onCalibrateGyro,
+  onClose,
+}) => {
+  const [gyroNote, setGyroNote] = useState<string | null>(null);
+  const [confirmClearBest, setConfirmClearBest] = useState(false);
+  const [confirmResetProfile, setConfirmResetProfile] = useState(false);
+
+  useEscapeKey(true, onClose);
+
+  const toggleGyro = async () => {
+    if (settings.gyroEnabled) {
+      onUpdate({ gyroEnabled: false });
+      setGyroNote(null);
+      return;
+    }
+    const devOri = DeviceOrientationEvent as unknown as {
+      requestPermission?: () => Promise<'granted' | 'denied'>;
+    };
+    if (typeof devOri?.requestPermission === 'function') {
+      try {
+        const res = await devOri.requestPermission();
+        if (res === 'granted') {
+          onUpdate({ gyroEnabled: true });
+          setGyroNote('Gyroscope active.');
+        } else {
+          setGyroNote('Motion permission denied.');
+        }
+      } catch {
+        setGyroNote('Gyroscope unavailable.');
+      }
+    } else {
+      onUpdate({ gyroEnabled: true });
+      setGyroNote('Gyroscope enabled (device sensor required).');
+    }
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="settings-modal-title"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#080d12]/84 p-4"
+    >
+      <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto border border-[#31414f] bg-[#10171e] p-6 text-[#e6edf3]">
+        <div className="flex items-center justify-between">
+          <h2
+            id="settings-modal-title"
+            className="font-display text-2xl font-bold uppercase tracking-[0.06em]"
+          >
+            Controls & Settings
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close settings"
+            className="p-1 text-[#8ea2b3] hover:text-white cursor-pointer"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <div className="mt-4 space-y-4 text-xs">
+          <div>
+            <div className="mb-1.5 flex items-center justify-between text-[#a9bccd]">
+              <span className="uppercase tracking-wider">Graphics Quality</span>
+              <span className="font-mono uppercase text-[#f1f5f9]">{settings.quality}</span>
+            </div>
+            <div className="grid grid-cols-3 gap-1.5">
+              {(['low', 'medium', 'high'] as QualityProfile[]).map((q) => (
+                <button
+                  key={q}
+                  type="button"
+                  aria-pressed={settings.quality === q}
+                  onClick={() => onUpdate({ quality: q })}
+                  className={`border py-1.5 font-mono uppercase cursor-pointer ${
+                    settings.quality === q
+                      ? 'border-[#f59e0b] bg-[#2a2114] text-[#fbbf24]'
+                      : 'border-[#2f3f4d] bg-[#151e26] text-[#9bb0c2]'
+                  }`}
+                >
+                  {q}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <label className="block">
+            <div className="mb-1 flex justify-between text-[#a9bccd]">
+              <span className="uppercase tracking-wider">Horizontal Sensitivity</span>
+              <span className="font-mono tabular-nums text-[#f1f5f9]">
+                {settings.sensitivity.toFixed(2)}×
+              </span>
+            </div>
+            <input
+              type="range"
+              aria-label="Horizontal sensitivity"
+              min="0.3"
+              max="2.5"
+              step="0.05"
+              value={settings.sensitivity}
+              onChange={(e) => onUpdate({ sensitivity: parseFloat(e.target.value) })}
+              className="ev-slider"
+            />
+          </label>
+
+          <label className="block">
+            <div className="mb-1 flex justify-between text-[#a9bccd]">
+              <span className="uppercase tracking-wider">Vertical Sensitivity</span>
+              <span className="font-mono tabular-nums text-[#f1f5f9]">
+                {settings.verticalSensitivity.toFixed(2)}×
+              </span>
+            </div>
+            <input
+              type="range"
+              aria-label="Vertical sensitivity"
+              min="0.3"
+              max="2.5"
+              step="0.05"
+              value={settings.verticalSensitivity}
+              onChange={(e) => onUpdate({ verticalSensitivity: parseFloat(e.target.value) })}
+              className="ev-slider"
+            />
+          </label>
+
+          <label className="block">
+            <div className="mb-1 flex justify-between text-[#a9bccd]">
+              <span className="uppercase tracking-wider">Field of View</span>
+              <span className="font-mono tabular-nums text-[#f1f5f9]">{settings.fov}°</span>
+            </div>
+            <input
+              type="range"
+              aria-label="Field of view"
+              min="65"
+              max="95"
+              step="1"
+              value={settings.fov}
+              onChange={(e) => onUpdate({ fov: parseInt(e.target.value, 10) })}
+              className="ev-slider"
+            />
+          </label>
+
+          <label className="block">
+            <div className="mb-1 flex justify-between text-[#a9bccd]">
+              <span className="uppercase tracking-wider">Aim Assist</span>
+              <span className="font-mono tabular-nums text-[#f1f5f9]">
+                {Math.round(settings.aimAssist * 100)}%
+              </span>
+            </div>
+            <input
+              type="range"
+              aria-label="Aim assist strength"
+              min="0"
+              max="1"
+              step="0.05"
+              value={settings.aimAssist}
+              onChange={(e) => onUpdate({ aimAssist: parseFloat(e.target.value) })}
+              className="ev-slider"
+            />
+          </label>
+
+          <label className="block">
+            <div className="mb-1 flex justify-between text-[#a9bccd]">
+              <span className="uppercase tracking-wider">Touch Button Size</span>
+              <span className="font-mono tabular-nums text-[#f1f5f9]">
+                {Math.round(settings.buttonScale * 100)}%
+              </span>
+            </div>
+            <input
+              type="range"
+              aria-label="Touch button size"
+              min="0.75"
+              max="1.3"
+              step="0.05"
+              value={settings.buttonScale}
+              onChange={(e) => onUpdate({ buttonScale: parseFloat(e.target.value) })}
+              className="ev-slider"
+            />
+          </label>
+
+          <label className="block">
+            <div className="mb-1 flex justify-between text-[#a9bccd]">
+              <span className="uppercase tracking-wider">Master Volume</span>
+              <span className="font-mono tabular-nums text-[#f1f5f9]">
+                {Math.round(settings.volume * 100)}%
+              </span>
+            </div>
+            <input
+              type="range"
+              aria-label="Master volume"
+              min="0"
+              max="1"
+              step="0.05"
+              value={settings.volume}
+              onChange={(e) => onUpdate({ volume: parseFloat(e.target.value) })}
+              className="ev-slider"
+            />
+          </label>
+
+          <div>
+            <div className="mb-1.5 uppercase tracking-wider text-[#a9bccd]">Touch Controls</div>
+            <div className="grid grid-cols-3 gap-1.5">
+              {(['auto', 'always', 'off'] as const).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  aria-pressed={settings.touchMode === mode}
+                  onClick={() => onUpdate({ touchMode: mode })}
+                  className={`border py-1.5 font-mono uppercase cursor-pointer ${
+                    settings.touchMode === mode
+                      ? 'border-[#22d3ee] bg-[#10232b] text-[#22d3ee]'
+                      : 'border-[#2f3f4d] bg-[#151e26] text-[#9bb0c2]'
+                  }`}
+                >
+                  {mode}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 pt-1">
+            <button
+              type="button"
+              aria-pressed={settings.showMinimap}
+              onClick={() => onUpdate({ showMinimap: !settings.showMinimap })}
+              className={`border px-3 py-2 text-left font-mono uppercase cursor-pointer ${
+                settings.showMinimap
+                  ? 'border-[#6ee7b7] bg-[#102624] text-[#6ee7b7]'
+                  : 'border-[#2f3f4d] bg-[#151e26] text-[#a9bccd]'
+              }`}
+            >
+              Minimap: {settings.showMinimap ? 'On' : 'Off'}
+            </button>
+            <button
+              type="button"
+              aria-pressed={settings.showPerfStats}
+              onClick={() => onUpdate({ showPerfStats: !settings.showPerfStats })}
+              className={`border px-3 py-2 text-left font-mono uppercase cursor-pointer ${
+                settings.showPerfStats
+                  ? 'border-[#22d3ee] bg-[#10232b] text-[#22d3ee]'
+                  : 'border-[#2f3f4d] bg-[#151e26] text-[#a9bccd]'
+              }`}
+            >
+              Perf Stats: {settings.showPerfStats ? 'On' : 'Off'}
+            </button>
+            <button
+              type="button"
+              aria-pressed={settings.leftHanded}
+              onClick={() => onUpdate({ leftHanded: !settings.leftHanded })}
+              className={`border px-3 py-2 text-left font-mono uppercase cursor-pointer ${
+                settings.leftHanded
+                  ? 'border-[#6ee7b7] bg-[#102624] text-[#6ee7b7]'
+                  : 'border-[#2f3f4d] bg-[#151e26] text-[#a9bccd]'
+              }`}
+            >
+              Left-Handed: {settings.leftHanded ? 'On' : 'Off'}
+            </button>
+            <button
+              type="button"
+              aria-pressed={settings.hapticsEnabled}
+              onClick={() => onUpdate({ hapticsEnabled: !settings.hapticsEnabled })}
+              className={`border px-3 py-2 text-left font-mono uppercase cursor-pointer ${
+                settings.hapticsEnabled
+                  ? 'border-[#6ee7b7] bg-[#102624] text-[#6ee7b7]'
+                  : 'border-[#2f3f4d] bg-[#151e26] text-[#a9bccd]'
+              }`}
+            >
+              Haptics: {settings.hapticsEnabled ? 'On' : 'Off'}
+            </button>
+            <button
+              type="button"
+              aria-pressed={settings.invertY}
+              onClick={() => onUpdate({ invertY: !settings.invertY })}
+              className={`border px-3 py-2 text-left font-mono uppercase cursor-pointer ${
+                settings.invertY
+                  ? 'border-[#6ee7b7] bg-[#102624] text-[#6ee7b7]'
+                  : 'border-[#2f3f4d] bg-[#151e26] text-[#a9bccd]'
+              }`}
+            >
+              Invert Y: {settings.invertY ? 'On' : 'Off'}
+            </button>
+            <button
+              type="button"
+              aria-pressed={settings.gyroEnabled}
+              onClick={() => void toggleGyro()}
+              className={`border px-3 py-2 text-left font-mono uppercase cursor-pointer ${
+                settings.gyroEnabled
+                  ? 'border-[#22d3ee] bg-[#10232b] text-[#22d3ee]'
+                  : 'border-[#2f3f4d] bg-[#151e26] text-[#a9bccd]'
+              }`}
+            >
+              Gyro Aim: {settings.gyroEnabled ? 'On' : 'Off'}
+            </button>
+          </div>
+          {settings.gyroEnabled && (
+            <button
+              type="button"
+              onClick={onCalibrateGyro}
+              className="w-full border border-[#22d3ee]/60 bg-[#10232b] py-1.5 font-mono uppercase text-[#22d3ee] cursor-pointer"
+            >
+              Calibrate Gyro Baseline
+            </button>
+          )}
+          {gyroNote && <div className="font-mono text-[11px] text-[#9eb1c2]">{gyroNote}</div>}
+
+          <div className="border-t border-[#23303c] pt-3 font-mono text-[10px] leading-relaxed text-[#8ea2b3]">
+            <div className="mb-1 uppercase tracking-wider text-[#cbd8e3]">Keyboard Bindings</div>
+            WASD Move · Shift Sprint · C Crouch · Space Jump · Mouse Aim/Fire/ADS · R Reload ·
+            Q/1/2 Switch · Tab Wheel · E Scan · G/H Gadgets · F Use/Vault · M Mute · P/Esc Pause
+          </div>
+
+          <div className="space-y-2 border-t border-[#23303c] pt-3">
+            {bestScore && (
+              <div className="flex items-center justify-between">
+                <span className="font-mono text-[11px] text-[#9eb1c2]">
+                  Best: {bestScore.score} PTS ({bestScore.rank})
+                </span>
+                {confirmClearBest ? (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClearBestScore();
+                        setConfirmClearBest(false);
+                      }}
+                      className="border border-[#ef4444] bg-[#2a1414] px-2.5 py-1 font-mono text-[10px] uppercase text-[#fca5a5] cursor-pointer"
+                    >
+                      Confirm Clear
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClearBest(false)}
+                      className="font-mono text-[10px] uppercase text-[#8ea2b3] cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearBest(true)}
+                    className="inline-flex items-center gap-1 font-mono text-[10px] uppercase text-[#fca5a5]/90 hover:text-[#fca5a5] cursor-pointer"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    Clear Best
+                  </button>
+                )}
+              </div>
+            )}
+
+            <div className="flex items-center justify-between">
+              <span className="font-mono text-[11px] text-[#9eb1c2]">Campaign Save (v2)</span>
+              {confirmResetProfile ? (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onResetProfile();
+                      setConfirmResetProfile(false);
+                    }}
+                    className="border border-[#ef4444] bg-[#2a1414] px-2.5 py-1 font-mono text-[10px] uppercase text-[#fca5a5] cursor-pointer"
+                  >
+                    Confirm Wipe
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmResetProfile(false)}
+                    className="font-mono text-[10px] uppercase text-[#8ea2b3] cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmResetProfile(true)}
+                  className="inline-flex items-center gap-1 font-mono text-[10px] uppercase text-[#fca5a5]/90 hover:text-[#fca5a5] cursor-pointer"
+                >
+                  <Trash2 className="h-3 w-3" />
+                  Reset Profile
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-6 flex items-center justify-between gap-3 border-t border-[#23303c] pt-4">
+          <button
+            type="button"
+            onClick={onReset}
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-[#9eb1c2] hover:text-white cursor-pointer"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            Reset Defaults
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="border border-[#fbbf24] bg-[#f59e0b] px-6 py-2 font-display text-sm font-bold uppercase tracking-[0.1em] text-[#0e1419] cursor-pointer"
+          >
+            Done
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+const subscribeOrientation = (cb: () => void) => {
+  window.addEventListener('resize', cb);
+  window.addEventListener('orientationchange', cb);
+  return () => {
+    window.removeEventListener('resize', cb);
+    window.removeEventListener('orientationchange', cb);
+  };
+};
+
+export const RotateOverlay: React.FC<{ active: boolean }> = ({ active }) => {
+  const portraitNarrow = useSyncExternalStore(
+    subscribeOrientation,
+    () => window.innerWidth < 640 && window.innerHeight > window.innerWidth,
+    () => false
+  );
+
+  if (!active || !portraitNarrow) return null;
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="rotate-overlay-title"
+      className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#0b1117]/94 p-6 text-center text-[#e6edf3]"
+    >
+      <Smartphone className="h-12 w-12 -rotate-90 text-[#f59e0b]" />
+      <h2
+        id="rotate-overlay-title"
+        className="mt-4 font-display text-xl font-bold uppercase tracking-[0.1em]"
+      >
+        Rotate to Landscape
+      </h2>
+      <p className="mt-2 max-w-xs text-sm text-[#9fb2c4]">
+        Echo Vault plays best horizontally for dual-thumb aiming, movement, and full sightlines.
+      </p>
+    </div>
+  );
+};
+
+const subscribeOnline = (cb: () => void) => {
+  window.addEventListener('online', cb);
+  window.addEventListener('offline', cb);
+  return () => {
+    window.removeEventListener('online', cb);
+    window.removeEventListener('offline', cb);
+  };
+};
+
+export const OfflineIndicator: React.FC = () => {
+  const online = useSyncExternalStore(
+    subscribeOnline,
+    () => navigator.onLine,
+    () => true
+  );
+
+  if (online) return null;
+  return (
+    <div
+      role="status"
+      className="fixed left-4 top-4 z-50 flex items-center gap-2 border border-[#f59e0b] bg-[#1a1610]/95 px-3 py-1.5 font-mono text-xs text-[#fde68a]"
+    >
+      <WifiOff className="h-3.5 w-3.5" />
+      Offline Mode · Cached Mission Active
+    </div>
+  );
+};
