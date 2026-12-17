@@ -332,3 +332,336 @@ test('difficulty presets scale enemy HP and rewards sensibly', () => {
     optionalDone: 1,
     intelCount: 1,
     resourceMult: DIFFICULTY_MAP.recon.resourceMult,
+  });
+  const rHigh = calculateMissionRewards({
+    operationId: 'op1',
+    won: true,
+    difficulty: 'nightmare',
+    kills: 5,
+    optionalDone: 1,
+    intelCount: 1,
+    resourceMult: DIFFICULTY_MAP.nightmare.resourceMult,
+  });
+  assert.ok(rHigh.salvageEarned > rLow.salvageEarned);
+  assert.ok(rHigh.creditsEarned > rLow.creditsEarned);
+});
+
+test('mission snapshot tracks objectives and extraction unlock across operations', () => {
+  const snapStart = computeMissionSnapshot({
+    operationId: 'op1',
+    zone: 'intake',
+    coresCollected: new Set(),
+    enemies: [],
+    finalWaveActive: false,
+    playerZ: -5,
+  });
+  assert.equal(snapStart.extractionUnlocked, false);
+  assert.equal(snapStart.totalCores, 3);
+
+  const snapEnd = computeMissionSnapshot({
+    operationId: 'op1',
+    zone: 'reactor',
+    coresCollected: new Set([1, 2, 3]),
+    enemies: [],
+    finalWaveActive: true,
+    playerZ: -135,
+  });
+  assert.equal(snapEnd.extractionUnlocked, true);
+});
+
+test('score calculation rewards optional objectives and difficulty multiplier', () => {
+  const base = calculateFinalScore({
+    won: true,
+    timeSeconds: 180,
+    shotsFired: 100,
+    shotsHit: 75,
+    coresCollected: 3,
+    kills: 10,
+    damageTaken: 20,
+    killScore: 2500,
+    optionalDone: 0,
+    difficultyScoreMult: 1.0,
+  });
+  const boost = calculateFinalScore({
+    won: true,
+    timeSeconds: 180,
+    shotsFired: 100,
+    shotsHit: 75,
+    coresCollected: 3,
+    kills: 10,
+    damageTaken: 20,
+    killScore: 2500,
+    optionalDone: 3,
+    difficultyScoreMult: 1.25,
+  });
+  assert.ok(boost.score > base.score);
+  assert.equal(base.accuracy, 75);
+});
+
+test('profile sanitizer migrates legacy v1 best score and clamps untrusted values', () => {
+  const legacy = normalizeBestScore({
+    score: 8420,
+    timeSeconds: 210,
+    accuracy: 78,
+    rank: 'A',
+    cores: 3,
+    kills: 12,
+  });
+  assert.ok(legacy !== null);
+
+  const sanitized = sanitizeProfile(
+    {
+      salvage: -50,
+      credits: 'bad',
+      unlockedWeapons: ['kestrel', 'fake_gun'],
+      skills: { combat_handling: 99 },
+      difficulty: 'ultra_impossible',
+    },
+    legacy
+  );
+  assert.equal(sanitized.salvage, 0);
+  assert.equal(sanitized.credits, 45);
+  assert.deepEqual(sanitized.unlockedWeapons, ['kestrel', 'arc9']);
+  assert.equal(sanitized.skills.combat_handling, 3);
+  assert.equal(sanitized.difficulty, 'standard');
+  assert.equal(sanitized.legacyBestScore?.score, 8420);
+});
+
+test('progression unlocks operations, calculates skill costs, and respects showcase mode', () => {
+  const profile = createDefaultProfile();
+  assert.equal(isOperationUnlocked(profile, 'op1'), true);
+  assert.equal(isOperationUnlocked(profile, 'op2'), false);
+  assert.equal(isOperationUnlocked({ ...profile, showcaseUnlockAll: true }, 'op4'), true);
+
+  const res = applyMissionRewards(profile, {
+    opId: 'op1',
+    won: true,
+    score: 9100,
+    rank: 'A',
+    timeSeconds: 240,
+    accuracy: 72,
+    cores: 3,
+    kills: 11,
+    optionalDone: 2,
+    intelUnlocked: ['intel_01'],
+    salvageEarned: 150,
+    creditsEarned: 120,
+    xpEarned: 400,
+    difficulty: 'standard',
+    choirChoice: null,
+  });
+  assert.equal(res.nextOpId, 'op2');
+  assert.ok(res.nextProfile.unlockedOps.includes('op2'));
+  assert.equal(res.leveledUp, true);
+  assert.equal(canUnlockWeapon(res.nextProfile, 'morrow12'), true);
+
+  const cost0 = getSkillUpgradeCost('combat_handling', 0);
+  const cost2 = getSkillUpgradeCost('combat_handling', 2);
+  assert.ok(cost2 > cost0);
+  assert.equal(SKILL_NODES.length, 9);
+  assert.equal(INTEL_LOGS.length, 8);
+  assert.equal(OPERATIONS.length, 4);
+});
+
+test('player stats scale with survival and tactical skill ranks', () => {
+  const base = computePlayerStats(createDefaultProfile().skills);
+  const upgraded = computePlayerStats({
+    ...createDefaultProfile().skills,
+    survival_hull: 2,
+    tactical_scanner: 3,
+    tactical_stealth: 2,
+  });
+  assert.equal(upgraded.maxHp, base.maxHp + 30);
+  assert.equal(upgraded.maxArmor, base.maxArmor + 30);
+  assert.ok(upgraded.scannerRadius > base.scannerRadius);
+  assert.ok(upgraded.noiseMult < base.noiseMult);
+});
+
+test('settings sanitizer clamps vertical sensitivity and handles booleans', () => {
+  const s = sanitizeSettings({
+    sensitivity: 99,
+    verticalSensitivity: 0.01,
+    fov: 120,
+    showMinimap: false,
+    showPerfStats: true,
+    quality: 'ultra',
+  });
+  assert.equal(s.sensitivity, 2.5);
+  assert.equal(s.verticalSensitivity, 0.3);
+  assert.equal(s.fov, 95);
+  assert.equal(s.showMinimap, false);
+  assert.equal(s.showPerfStats, true);
+  assert.equal(s.quality, 'high');
+});
+
+test('wrapAngleDegrees prevents compass wrap-around spikes', () => {
+  assert.equal(wrapAngleDegrees(1 - 359), 2);
+  assert.equal(wrapAngleDegrees(359 - 1), -2);
+  assert.equal(wrapAngleDegrees(Number.NaN), 0);
+});
+
+test('op2, op3, and op4 extraction unlocks obey final wave, boss, and CHOIR choice rules', () => {
+  const op2Wave = createEnemyFromSpawn({
+    id: 'e_c_w_1',
+    type: 'sentinel',
+    x: 0,
+    y: 0,
+    z: -115,
+    yaw: 0,
+    zone: 'zone3',
+    patrolIds: [],
+  });
+  assert.equal(
+    computeMissionSnapshot({
+      operationId: 'op2',
+      zone: 'zone3',
+      coresCollected: new Set([1, 2, 3]),
+      enemies: [op2Wave],
+      finalWaveActive: true,
+      playerZ: -120,
+      waterDrained: true,
+    }).extractionUnlocked,
+    false
+  );
+  op2Wave.state = 'destroyed';
+  const op2Done = computeMissionSnapshot({
+    operationId: 'op2',
+    zone: 'zone3',
+    coresCollected: new Set([1, 2, 3]),
+    enemies: [op2Wave],
+    finalWaveActive: true,
+    playerZ: -120,
+    waterDrained: true,
+  });
+  assert.equal(op2Done.extractionUnlocked, true);
+  assert.equal(op2Done.waterDrained, true);
+
+  const warden = createEnemyFromSpawn({
+    id: 'e_boss_warden',
+    type: 'warden',
+    x: 0,
+    y: 0,
+    z: -120,
+    yaw: 0,
+    zone: 'zone3',
+    patrolIds: [],
+  });
+  const op3Locked = computeMissionSnapshot({
+    operationId: 'op3',
+    zone: 'zone3',
+    coresCollected: new Set([1, 2, 3]),
+    enemies: [warden],
+    finalWaveActive: false,
+    playerZ: -115,
+    lasersDisabled: true,
+  });
+  assert.equal(op3Locked.extractionUnlocked, false);
+  assert.equal(op3Locked.objectiveKind, 'defeat_boss');
+  warden.state = 'destroyed';
+  assert.equal(
+    computeMissionSnapshot({
+      operationId: 'op3',
+      zone: 'zone3',
+      coresCollected: new Set([1, 2, 3]),
+      enemies: [warden],
+      finalWaveActive: false,
+      playerZ: -115,
+      lasersDisabled: true,
+    }).extractionUnlocked,
+    true
+  );
+
+  const op3LaserStep = computeMissionSnapshot({
+    operationId: 'op3',
+    zone: 'zone2',
+    coresCollected: new Set([1, 2]),
+    enemies: [warden],
+    finalWaveActive: false,
+    playerZ: -60,
+    lasersDisabled: false,
+  });
+  assert.equal(op3LaserStep.objectiveKind, 'disable');
+
+  const guardian = createEnemyFromSpawn({
+    id: 'e_boss_guardian',
+    type: 'guardian',
+    x: 0,
+    y: 0,
+    z: -123,
+    yaw: 0,
+    zone: 'zone3',
+    patrolIds: [],
+  });
+  guardian.state = 'destroyed';
+  const op4NeedsChoice = computeMissionSnapshot({
+    operationId: 'op4',
+    zone: 'zone3',
+    coresCollected: new Set([1, 2, 3]),
+    enemies: [guardian],
+    finalWaveActive: false,
+    playerZ: -122,
+    choirChoice: null,
+  });
+  assert.equal(op4NeedsChoice.extractionUnlocked, false);
+  assert.equal(op4NeedsChoice.objectiveKind, 'activate');
+
+  const op4Ready = computeMissionSnapshot({
+    operationId: 'op4',
+    zone: 'zone3',
+    coresCollected: new Set([1, 2, 3]),
+    enemies: [guardian],
+    finalWaveActive: false,
+    playerZ: -122,
+    choirChoice: 'contain',
+  });
+  assert.equal(op4Ready.extractionUnlocked, true);
+  assert.equal(op4Ready.objectiveKind, 'extract');
+});
+
+test('all weapon and gadget specifications remain valid and internally consistent', () => {
+  for (const wId of WEAPON_LIST) {
+    const spec = WEAPON_SPECS[wId];
+    assert.ok(spec.fireInterval > 0, `${wId} fireInterval > 0`);
+    assert.ok(spec.reloadTime > 0, `${wId} reloadTime > 0`);
+    assert.ok(spec.switchTime > 0 && spec.switchTime <= 1.0, `${wId} switchTime sane`);
+    assert.ok(spec.magSize > 0 && spec.maxReserve >= spec.startReserve, `${wId} ammo sane`);
+  }
+
+  for (const gId of ['decoy', 'emp_mine', 'jammer', 'resonance_charge'] as const) {
+    const g = GADGET_MAP[gId];
+    assert.ok(g.cooldown > 0 && g.duration > 0 && g.radius > 0, `${gId} timings/radius > 0`);
+    assert.ok(g.maxCharges >= g.startCharges && g.startCharges >= 1, `${gId} charges sane`);
+  }
+});
+
+test('corrupted profile inputs recover defaults and op4 saves chosen ending', () => {
+  assert.equal(normalizeBestScore(null), null);
+  assert.equal(normalizeBestScore('corrupt-json'), null);
+  assert.equal(normalizeBestScore({ score: -10 }), null);
+
+  const recovered = sanitizeProfile('not-an-object');
+  assert.equal(recovered.version, 2);
+  assert.deepEqual(recovered.unlockedOps, ['op1']);
+  assert.equal(recovered.choirChoice, null);
+
+  const op4Res = applyMissionRewards(recovered, {
+    opId: 'op4',
+    won: true,
+    score: 12000,
+    rank: 'S',
+    timeSeconds: 320,
+    accuracy: 80,
+    cores: 3,
+    kills: 15,
+    optionalDone: 2,
+    intelUnlocked: ['intel_07', 'intel_08'],
+    salvageEarned: 240,
+    creditsEarned: 180,
+    xpEarned: 600,
+    difficulty: 'veteran',
+    choirChoice: 'purge',
+  });
+  assert.equal(op4Res.nextProfile.choirChoice, 'purge');
+  assert.equal(op4Res.nextOpId, null);
+});
+
