@@ -62,7 +62,7 @@ export const metadata: Metadata = {
         url: '/og-image.png',
         width: 1200,
         height: 630,
-        alt: 'Echo Vault: Dead Channel — Underground 3D First-Person Shooter',
+        alt: 'Echo Vault: Dead Channel - Underground 3D First-Person Shooter',
       },
     ],
   },
