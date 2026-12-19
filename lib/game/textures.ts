@@ -9,15 +9,22 @@ export interface MaterialLibrary {
   steelBrushed: THREE.MeshStandardMaterial;
   copper: THREE.MeshStandardMaterial;
   baffle: THREE.MeshStandardMaterial;
+  waterWall: THREE.MeshStandardMaterial;
+  obsidian: THREE.MeshStandardMaterial;
+  cathedral: THREE.MeshStandardMaterial;
+  waterSurface: THREE.MeshStandardMaterial;
   hazard: THREE.MeshStandardMaterial;
   glass: THREE.MeshPhysicalMaterial;
   console: THREE.MeshStandardMaterial;
   extraction: THREE.MeshStandardMaterial;
   emissiveAmber: THREE.MeshStandardMaterial;
   emissiveCyan: THREE.MeshStandardMaterial;
+  emissiveBlue: THREE.MeshStandardMaterial;
+  emissiveViolet: THREE.MeshStandardMaterial;
   emissiveRed: THREE.MeshStandardMaterial;
   emissiveMint: THREE.MeshStandardMaterial;
   emissiveWhite: THREE.MeshStandardMaterial;
+  laser: THREE.MeshBasicMaterial;
   contactShadow: THREE.MeshBasicMaterial;
   dispose: () => void;
 }
@@ -393,6 +400,47 @@ export function createMaterialLibrary(
         metalness: 0.18,
       })
     ),
+    waterWall: reg(
+      new THREE.MeshStandardMaterial({
+        color: 0x3b5870,
+        map: concrete.map,
+        bumpMap: concrete.bumpMap,
+        bumpScale: 0.06,
+        roughness: 0.56,
+        metalness: 0.25,
+      })
+    ),
+    obsidian: reg(
+      new THREE.MeshStandardMaterial({
+        color: 0x1c2030,
+        map: steelMap,
+        roughness: 0.2,
+        metalness: 0.72,
+      })
+    ),
+    cathedral: reg(
+      new THREE.MeshStandardMaterial({
+        color: 0x3e3230,
+        map: concrete.map,
+        bumpMap: concrete.bumpMap,
+        bumpScale: 0.075,
+        roughness: 0.82,
+        metalness: 0.18,
+      })
+    ),
+    waterSurface: reg(
+      new THREE.MeshStandardMaterial({
+        color: 0x1d6fa5,
+        emissive: new THREE.Color('#0c4a6e'),
+        emissiveIntensity: 0.45,
+        roughness: 0.14,
+        metalness: 0.55,
+        transparent: true,
+        opacity: 0.58,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    ),
     hazard: reg(
       new THREE.MeshStandardMaterial({
         color: 0xffffff,
@@ -448,6 +496,24 @@ export function createMaterialLibrary(
         metalness: 0.1,
       })
     ),
+    emissiveBlue: reg(
+      new THREE.MeshStandardMaterial({
+        color: 0x93c5fd,
+        emissive: new THREE.Color('#38bdf8'),
+        emissiveIntensity: 2.2,
+        roughness: 0.2,
+        metalness: 0.1,
+      })
+    ),
+    emissiveViolet: reg(
+      new THREE.MeshStandardMaterial({
+        color: 0xddd6fe,
+        emissive: new THREE.Color('#a78bfa'),
+        emissiveIntensity: 2.2,
+        roughness: 0.2,
+        metalness: 0.1,
+      })
+    ),
     emissiveRed: reg(
       new THREE.MeshStandardMaterial({
         color: 0xfca5a5,
@@ -473,6 +539,15 @@ export function createMaterialLibrary(
         emissiveIntensity: 1.9,
         roughness: 0.2,
         metalness: 0.05,
+      })
+    ),
+    laser: reg(
+      new THREE.MeshBasicMaterial({
+        color: 0xff2e54,
+        transparent: true,
+        opacity: 0.85,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
       })
     ),
     contactShadow: reg(

@@ -1,37 +1,45 @@
 'use client';
 
 import React from 'react';
-import { BestScoreRecord } from '@/lib/game/types';
+import { OPERATION_MAP } from '@/lib/game/campaignData';
+import { BestScoreRecord, OperationId, PlayerProfile } from '@/lib/game/types';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface TitleOverlayProps {
   bestScore: BestScoreRecord | null;
+  profile: PlayerProfile;
+  selectedOpId: OperationId;
   onStart: () => void;
+  onOpenHub: () => void;
   onOpenSettings: () => void;
   onOpenBriefing: () => void;
 }
 
 export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   bestScore,
+  profile,
+  selectedOpId,
   onStart,
+  onOpenHub,
   onOpenSettings,
   onOpenBriefing,
 }) => {
+  const op = OPERATION_MAP[selectedOpId];
   return (
-    <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between bg-gradient-to-r from-[#0a0f14]/88 via-[#0a0f14]/42 to-transparent safe-top safe-bottom safe-x">
-      {/* Top quiet brand utility bar (single PWA button when available) */}
+    <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between bg-gradient-to-r from-[#0a0f14]/90 via-[#0a0f14]/48 to-transparent safe-top safe-bottom safe-x">
+      {/* Top quiet brand utility bar */}
       <div className="flex items-start justify-between">
         <div className="pointer-events-auto text-xs font-medium tracking-[0.22em] text-[#9fb2c4] uppercase hud-text-shadow">
           <a
             href="https://github.com/devtechedge"
             target="_blank"
             rel="noopener noreferrer"
-            className="hover:text-[#6ee7b7] transition-colors"
+            className="transition-colors hover:text-[#6ee7b7]"
           >
             devtechedge
           </a>
           <span aria-hidden="true"> · </span>
-          Single-Player FPS
+          Project Overdrive
         </div>
         <div className="pointer-events-auto">
           <PWAInstallButton />
@@ -39,8 +47,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
       </div>
 
       {/* Main Left-Third Negative-Space Title Lockup */}
-      <div className="my-auto max-w-xl py-4">
-        {/* Bespoke inline SVG acoustic emblem + title lockup */}
+      <div className="my-auto max-w-2xl py-4">
         <div className="flex items-center gap-3.5">
           <svg
             viewBox="0 0 64 64"
@@ -78,24 +85,29 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
           </div>
         </div>
 
-        {/* Best Run Metadata (clean unboxed typographic separators) */}
-        {bestScore && (
-          <div className="mt-4 flex flex-wrap items-center gap-2 font-mono text-xs text-[#b9cad9] tabular-nums hud-text-shadow">
-            <span>Best {bestScore.score}</span>
-            <span aria-hidden="true">·</span>
-            <span>Rank {bestScore.rank}</span>
-            <span aria-hidden="true">·</span>
-            <span>{bestScore.accuracy}% Acc</span>
-            <span aria-hidden="true">·</span>
-            <span>
-              {Math.floor(bestScore.timeSeconds / 60)}:
-              {String(bestScore.timeSeconds % 60).padStart(2, '0')}
-            </span>
-          </div>
-        )}
+        {/* Quiet Operative Status Line */}
+        <div className="mt-4 flex flex-wrap items-center gap-2 font-mono text-xs text-[#b9cad9] tabular-nums hud-text-shadow">
+          <span style={{ color: op.palette.accentHex }}>
+            {op.code}: {op.name}
+          </span>
+          <span aria-hidden="true">·</span>
+          <span>LVL {profile.level}</span>
+          <span aria-hidden="true">·</span>
+          <span className="text-[#fbbf24]">{profile.salvage} Salvage</span>
+          <span aria-hidden="true">·</span>
+          <span className="text-[#6ee7b7]">{profile.credits} Cr</span>
+          {bestScore && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span>
+                Best {bestScore.score} ({bestScore.rank})
+              </span>
+            </>
+          )}
+        </div>
 
-        {/* Primary & Secondary Actions (<= 3 menu actions) */}
-        <div className="pointer-events-auto mt-6 flex flex-wrap items-center gap-3">
+        {/* Primary & Secondary Actions */}
+        <div className="pointer-events-auto mt-6 flex flex-wrap items-center gap-2.5">
           <button
             type="button"
             data-start="true"
@@ -103,9 +115,19 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
               e.currentTarget.blur();
               onStart();
             }}
-            className="border border-[#fbbf24] bg-[#f59e0b] px-7 py-3 font-display text-sm font-bold tracking-[0.14em] text-[#0e1419] uppercase transition-colors hover:bg-[#fbbf24] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6ee7b7] whitespace-nowrap shrink-0 cursor-pointer"
+            className="shrink-0 whitespace-nowrap border border-[#fbbf24] bg-[#f59e0b] px-6 py-3 font-display text-sm font-bold tracking-[0.14em] text-[#0e1419] uppercase transition-colors hover:bg-[#fbbf24] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6ee7b7] cursor-pointer"
           >
-            Start Mission
+            Start {op.code}
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onOpenHub();
+            }}
+            className="shrink-0 whitespace-nowrap border border-[#22d3ee]/80 bg-[#0d1d26]/90 px-5 py-3 font-display text-sm font-semibold tracking-[0.1em] text-[#cffafe] uppercase transition-colors hover:border-[#6ee7b7] hover:text-white cursor-pointer"
+          >
+            Operations Hub
           </button>
           <button
             type="button"
@@ -113,7 +135,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
               e.currentTarget.blur();
               onOpenBriefing();
             }}
-            className="border border-[#3a4a59] bg-[#121a22]/90 px-5 py-3 font-display text-sm font-semibold tracking-[0.1em] text-[#dce6f0] uppercase transition-colors hover:border-[#22d3ee] hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
+            className="shrink-0 whitespace-nowrap border border-[#3a4a59] bg-[#121a22]/90 px-4 py-3 font-display text-sm font-semibold tracking-[0.1em] text-[#dce6f0] uppercase transition-colors hover:border-[#22d3ee] hover:text-white cursor-pointer"
           >
             Briefing
           </button>
@@ -123,7 +145,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
               e.currentTarget.blur();
               onOpenSettings();
             }}
-            className="border border-[#3a4a59] bg-[#121a22]/90 px-5 py-3 font-display text-sm font-semibold tracking-[0.1em] text-[#dce6f0] uppercase transition-colors hover:border-[#22d3ee] hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
+            className="shrink-0 whitespace-nowrap border border-[#3a4a59] bg-[#121a22]/90 px-4 py-3 font-display text-sm font-semibold tracking-[0.1em] text-[#dce6f0] uppercase transition-colors hover:border-[#22d3ee] hover:text-white cursor-pointer"
           >
             Settings
           </button>
@@ -133,11 +155,9 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
       {/* Bottom borderless inline control hint */}
       <div className="flex items-center justify-between text-xs text-[#95a8ba] hud-text-shadow">
         <span className="hidden sm:inline">
-          WASD Move · Mouse Aim · Click Fire · R Reload · E Scanner · G Decoy · F Vault · P Pause
+          WASD Move · Click Fire · R Reload · Tab Wheel · E Scan · G/H Gadgets · F Use/Vault · P Pause
         </span>
-        <span className="sm:hidden">
-          Dual-Thumb Touch · Landscape Recommended
-        </span>
+        <span className="sm:hidden">Dual-Thumb Touch · Landscape Recommended</span>
       </div>
     </div>
   );

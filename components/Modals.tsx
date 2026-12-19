@@ -2,7 +2,14 @@
 
 import React, { useEffect, useState, useSyncExternalStore } from 'react';
 import { Check, RotateCcw, Share2, Smartphone, Trash2, Volume2, VolumeX, WifiOff, X } from 'lucide-react';
-import { BestScoreRecord, GameSettings, HudSnapshot, QualityProfile } from '@/lib/game/types';
+import { OPERATION_MAP } from '@/lib/game/campaignData';
+import {
+  BestScoreRecord,
+  GameSettings,
+  HudSnapshot,
+  OperationId,
+  QualityProfile,
+} from '@/lib/game/types';
 
 function useEscapeKey(active: boolean, onEscape: () => void) {
   useEffect(() => {
@@ -26,8 +33,9 @@ export const PauseModal: React.FC<{
   onResume: () => void;
   onRestart: () => void;
   onOpenSettings: () => void;
+  onOpenHub: () => void;
   onTitle: () => void;
-}> = ({ hud, muted, onToggleMute, onResume, onRestart, onOpenSettings, onTitle }) => {
+}> = ({ hud, muted, onToggleMute, onResume, onRestart, onOpenSettings, onOpenHub, onTitle }) => {
   useEscapeKey(true, onResume);
   const mins = Math.floor(hud.elapsedSeconds / 60);
   const secs = String(Math.floor(hud.elapsedSeconds % 60)).padStart(2, '0');
@@ -48,7 +56,9 @@ export const PauseModal: React.FC<{
             >
               Paused
             </h2>
-            <p className="mt-0.5 text-xs text-[#8ea2b3]">{hud.mission.zoneName}</p>
+            <p className="mt-0.5 text-xs text-[#8ea2b3]">
+              {hud.mission.operationCode} · {hud.mission.zoneName}
+            </p>
           </div>
           <button
             type="button"
@@ -62,8 +72,10 @@ export const PauseModal: React.FC<{
 
         <div className="mt-4 grid grid-cols-4 gap-2 border-y border-[#23303c] py-3 font-mono text-[11px] tabular-nums">
           <div>
-            <div className="text-[9px] uppercase text-[#7f94a6]">HP</div>
-            <div className={hud.hp <= 30 ? 'text-[#f87171]' : 'text-[#6ee7b7]'}>{hud.hp}</div>
+            <div className="text-[9px] uppercase text-[#7f94a6]">HP/AR</div>
+            <div className={hud.hp <= 30 ? 'text-[#f87171]' : 'text-[#6ee7b7]'}>
+              {hud.hp}/{hud.armor}
+            </div>
           </div>
           <div>
             <div className="text-[9px] uppercase text-[#7f94a6]">Cores</div>
@@ -83,7 +95,7 @@ export const PauseModal: React.FC<{
           </div>
         </div>
 
-        <div className="mt-5 flex flex-col gap-2.5">
+        <div className="mt-5 flex flex-col gap-2">
           <button
             type="button"
             onClick={onResume}
@@ -103,12 +115,19 @@ export const PauseModal: React.FC<{
             onClick={onRestart}
             className="w-full border border-[#3a4a59] bg-[#17212a] py-2.5 font-display text-sm font-semibold uppercase tracking-[0.1em] text-[#e6edf3] hover:border-[#f59e0b] cursor-pointer"
           >
-            Restart Mission
+            Restart {hud.mission.operationCode}
+          </button>
+          <button
+            type="button"
+            onClick={onOpenHub}
+            className="w-full border border-[#2d404e] bg-[#131c24] py-2 font-mono text-xs uppercase tracking-[0.1em] text-[#9fb2c4] hover:border-[#6ee7b7] hover:text-white cursor-pointer"
+          >
+            Operations Hub
           </button>
           <button
             type="button"
             onClick={onTitle}
-            className="w-full border border-transparent py-2 text-xs font-medium uppercase tracking-[0.12em] text-[#8ea2b3] hover:text-white cursor-pointer"
+            className="w-full border border-transparent py-1.5 text-xs font-medium uppercase tracking-[0.12em] text-[#8ea2b3] hover:text-white cursor-pointer"
           >
             Return to Title
           </button>
@@ -122,14 +141,20 @@ export const OutcomeModal: React.FC<{
   outcome: NonNullable<HudSnapshot['outcome']>;
   bestScore: BestScoreRecord | null;
   onRestart: () => void;
+  onNextOp: (nextOpId: OperationId) => void;
+  onOpenHub: () => void;
   onTitle: () => void;
-}> = ({ outcome, bestScore, onRestart, onTitle }) => {
+}> = ({ outcome, bestScore, onRestart, onNextOp, onOpenHub, onTitle }) => {
   const [copied, setCopied] = useState(false);
   const mins = Math.floor(outcome.timeSeconds / 60);
   const secs = String(Math.floor(outcome.timeSeconds % 60)).padStart(2, '0');
 
   const handleShare = async () => {
-    const summary = `Echo Vault: Dead Channel — ${outcome.won ? 'EXTRACTED' : 'SIGNAL LOST'} | Rank ${outcome.rank} | ${outcome.score} PTS | ${outcome.coresCollected}/3 Cores | ${outcome.accuracy}% Acc | ${mins}:${secs} | ${outcome.kills} Kills`;
+    const summary = `Echo Vault — ${outcome.operationName} (${outcome.difficulty.toUpperCase()}) | ${
+      outcome.won ? 'EXTRACTED' : 'SIGNAL LOST'
+    } | Rank ${outcome.rank} | ${outcome.score} PTS | ${outcome.coresCollected}/3 Cores | ${
+      outcome.accuracy
+    }% Acc | ${mins}:${secs} | ${outcome.kills} Kills`;
     try {
       if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(summary);
@@ -137,7 +162,7 @@ export const OutcomeModal: React.FC<{
         window.setTimeout(() => setCopied(false), 2000);
       }
     } catch {
-      // Clipboard blocked in restricted browser contexts; silently ignore
+      // Clipboard blocked in restricted browser contexts
     }
   };
 
@@ -148,7 +173,7 @@ export const OutcomeModal: React.FC<{
       aria-labelledby="outcome-modal-title"
       className="fixed inset-0 z-40 flex items-center justify-center bg-[#080d12]/84 p-4"
     >
-      <div className="w-full max-w-md border border-[#31414f] bg-[#10171e] p-6 text-[#e6edf3]">
+      <div className="max-h-[92vh] w-full max-w-lg overflow-y-auto border border-[#31414f] bg-[#10171e] p-6 text-[#e6edf3]">
         <div className="flex items-start justify-between">
           <div>
             <div
@@ -156,7 +181,7 @@ export const OutcomeModal: React.FC<{
                 outcome.won ? 'text-[#6ee7b7]' : 'text-[#f87171]'
               }`}
             >
-              {outcome.won ? 'Extraction Complete' : 'Signal Lost'}
+              {outcome.operationName} · {outcome.difficulty}
             </div>
             <h2
               id="outcome-modal-title"
@@ -171,7 +196,7 @@ export const OutcomeModal: React.FC<{
           </div>
         </div>
 
-        <div className="mt-5 grid grid-cols-3 gap-2 border-y border-[#23303c] py-4 font-mono tabular-nums">
+        <div className="mt-4 grid grid-cols-3 gap-2 border-y border-[#23303c] py-3.5 font-mono tabular-nums">
           <div>
             <div className="text-[10px] uppercase text-[#8ea2b3]">Score</div>
             <div className="mt-0.5 text-lg font-semibold text-[#f1f5f9]">{outcome.score}</div>
@@ -205,26 +230,57 @@ export const OutcomeModal: React.FC<{
           </div>
         </div>
 
+        {/* Rewards */}
+        <div className="mt-3 flex flex-wrap items-center gap-3 font-mono text-xs tabular-nums">
+          <span className="text-[#fbbf24]">+{outcome.salvageEarned} Salvage</span>
+          <span className="text-[#6ee7b7]">+{outcome.creditsEarned} Credits</span>
+          <span className="text-[#22d3ee]">+{outcome.xpEarned} XP</span>
+          {outcome.leveledUp && (
+            <span className="border border-[#6ee7b7] bg-[#102624] px-1.5 py-0.5 text-[10px] uppercase text-[#6ee7b7]">
+              Level Up
+            </span>
+          )}
+          {outcome.intelUnlocked.length > 0 && (
+            <span className="text-[#a78bfa]">+{outcome.intelUnlocked.length} Intel Decrypted</span>
+          )}
+        </div>
+
         {bestScore && !outcome.isNewBest && (
-          <div className="mt-3 font-mono text-xs text-[#8ea2b3] tabular-nums">
+          <div className="mt-2 font-mono text-[11px] text-[#8ea2b3] tabular-nums">
             Personal Best: {bestScore.score} · Rank {bestScore.rank}
           </div>
         )}
 
-        <div className="mt-5 flex gap-2.5">
+        <div className="mt-5 flex flex-wrap gap-2">
+          {outcome.won && outcome.nextOpId && (
+            <button
+              type="button"
+              onClick={() => onNextOp(outcome.nextOpId!)}
+              className="flex-1 border border-[#6ee7b7] bg-[#10b981] py-2.5 font-display text-sm font-bold uppercase tracking-[0.12em] text-[#071510] hover:bg-[#34d399] cursor-pointer"
+            >
+              Next: {OPERATION_MAP[outcome.nextOpId].code}
+            </button>
+          )}
           <button
             type="button"
             data-start="true"
             onClick={onRestart}
             className="flex-1 border border-[#fbbf24] bg-[#f59e0b] py-2.5 font-display text-sm font-bold uppercase tracking-[0.12em] text-[#0e1419] hover:bg-[#fbbf24] cursor-pointer"
           >
-            {outcome.won ? 'Play Again' : 'Try Again'}
+            {outcome.won ? 'Replay' : 'Try Again'}
+          </button>
+          <button
+            type="button"
+            onClick={onOpenHub}
+            className="border border-[#22d3ee]/70 bg-[#10232b] px-4 py-2.5 font-mono text-xs uppercase text-[#cffafe] hover:border-[#6ee7b7] cursor-pointer"
+          >
+            Hub
           </button>
           <button
             type="button"
             onClick={() => void handleShare()}
             aria-label="Copy run summary"
-            className="inline-flex items-center gap-1.5 border border-[#3a4a59] bg-[#17212a] px-3.5 py-2.5 font-mono text-xs uppercase text-[#dce6f0] hover:border-[#6ee7b7] cursor-pointer"
+            className="inline-flex items-center gap-1.5 border border-[#3a4a59] bg-[#17212a] px-3 py-2.5 font-mono text-xs uppercase text-[#dce6f0] hover:border-[#6ee7b7] cursor-pointer"
           >
             {copied ? <Check className="h-3.5 w-3.5 text-[#6ee7b7]" /> : <Share2 className="h-3.5 w-3.5" />}
             {copied ? 'Copied' : 'Share'}
@@ -232,7 +288,7 @@ export const OutcomeModal: React.FC<{
           <button
             type="button"
             onClick={onTitle}
-            className="border border-[#3a4a59] bg-[#17212a] px-4 py-2.5 font-display text-sm font-semibold uppercase tracking-[0.1em] text-[#e6edf3] hover:border-[#22d3ee] cursor-pointer"
+            className="border border-[#3a4a59] bg-[#17212a] px-3.5 py-2.5 font-mono text-xs uppercase text-[#e6edf3] hover:border-[#22d3ee] cursor-pointer"
           >
             Title
           </button>
@@ -242,11 +298,88 @@ export const OutcomeModal: React.FC<{
   );
 };
 
-export const BriefingModal: React.FC<{ onClose: () => void; onStart: () => void }> = ({
-  onClose,
-  onStart,
-}) => {
+export const CampaignCompleteModal: React.FC<{
+  outcome: NonNullable<HudSnapshot['outcome']>;
+  onOpenHub: () => void;
+  onReplay: () => void;
+  onTitle: () => void;
+}> = ({ outcome, onOpenHub, onReplay, onTitle }) => {
+  const purged = outcome.choirChoice !== 'contain';
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="campaign-complete-title"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#06090d]/92 p-4"
+    >
+      <div className="w-full max-w-lg border border-[#fbbf24]/80 bg-[#101318] p-7 text-[#e6edf3]">
+        <div className="font-mono text-xs uppercase tracking-[0.26em] text-[#fbbf24]">
+          Campaign Complete · Ending: {purged ? 'PURGE' : 'CONTAIN'}
+        </div>
+        <h2
+          id="campaign-complete-title"
+          className="mt-1 font-display text-3xl font-bold uppercase tracking-[0.06em] text-[#f2f6fa]"
+        >
+          The Choir Silenced
+        </h2>
+        <p className="mt-3 text-sm leading-relaxed text-[#cbd8e3]">
+          {purged
+            ? 'You triggered the acoustic core purge. Echo Vault collapses into static, permanently ending CHOIR and freeing every relay channel beneath the surface.'
+            : 'You isolated the cathedral resonators inside a sealed containment loop. CHOIR still hums behind thick concrete baffles—waiting for whatever comes next.'}
+        </p>
+
+        <div className="mt-5 grid grid-cols-3 gap-2 border-y border-[#2a313a] py-3 font-mono text-xs tabular-nums">
+          <div>
+            <div className="text-[10px] uppercase text-[#8ea2b3]">Rank</div>
+            <div className="mt-0.5 text-xl font-bold text-[#fbbf24]">{outcome.rank}</div>
+          </div>
+          <div>
+            <div className="text-[10px] uppercase text-[#8ea2b3]">Score</div>
+            <div className="mt-0.5 text-xl font-bold text-[#f1f5f9]">{outcome.score}</div>
+          </div>
+          <div>
+            <div className="text-[10px] uppercase text-[#8ea2b3]">Rewards</div>
+            <div className="mt-0.5 text-sm font-semibold text-[#6ee7b7]">
+              +{outcome.salvageEarned}S / +{outcome.creditsEarned}C
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-6 flex flex-wrap gap-2.5">
+          <button
+            type="button"
+            onClick={onOpenHub}
+            className="flex-1 border border-[#fbbf24] bg-[#f59e0b] py-2.5 font-display text-sm font-bold uppercase tracking-[0.12em] text-[#0e1419] hover:bg-[#fbbf24] cursor-pointer"
+          >
+            Operations Hub
+          </button>
+          <button
+            type="button"
+            onClick={onReplay}
+            className="border border-[#3a4a59] bg-[#17212a] px-4 py-2.5 font-display text-sm font-semibold uppercase text-[#e6edf3] hover:border-[#22d3ee] cursor-pointer"
+          >
+            Replay OP-04
+          </button>
+          <button
+            type="button"
+            onClick={onTitle}
+            className="border border-[#3a4a59] bg-[#17212a] px-4 py-2.5 font-display text-sm font-semibold uppercase text-[#e6edf3] hover:border-[#6ee7b7] cursor-pointer"
+          >
+            Title
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const BriefingModal: React.FC<{
+  opId: OperationId;
+  onClose: () => void;
+  onStart: () => void;
+}> = ({ opId, onClose, onStart }) => {
   useEscapeKey(true, onClose);
+  const op = OPERATION_MAP[opId];
   return (
     <div
       role="dialog"
@@ -256,12 +389,20 @@ export const BriefingModal: React.FC<{ onClose: () => void; onStart: () => void 
     >
       <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto border border-[#31414f] bg-[#10171e] p-6 text-[#e6edf3]">
         <div className="flex items-center justify-between">
-          <h2
-            id="briefing-modal-title"
-            className="font-display text-2xl font-bold uppercase tracking-[0.06em]"
-          >
-            Mission Briefing
-          </h2>
+          <div>
+            <div
+              className="font-mono text-[10px] uppercase tracking-[0.2em]"
+              style={{ color: op.palette.accentHex }}
+            >
+              {op.code} · {op.environmentTag}
+            </div>
+            <h2
+              id="briefing-modal-title"
+              className="font-display text-2xl font-bold uppercase tracking-[0.06em]"
+            >
+              {op.name}
+            </h2>
+          </div>
           <button
             type="button"
             onClick={onClose}
@@ -272,30 +413,19 @@ export const BriefingModal: React.FC<{ onClose: () => void; onStart: () => void 
           </button>
         </div>
 
-        <p className="mt-3 text-sm leading-relaxed text-[#bccbd8]">
-          Retrieve three encrypted Signal Cores from inside the Echo Vault acoustic facility and
-          extract via the north reactor elevator.
-        </p>
+        <p className="mt-3 text-sm leading-relaxed text-[#bccbd8]">{op.briefing}</p>
 
-        <div className="mt-4 space-y-3 border-t border-[#23303c] pt-4 text-sm text-[#bccbd8]">
-          <div>
-            <strong className="text-[#f1f5f9]">Sound-Reactive AI.</strong> Gunfire, sprinting, and
-            vaulting broadcast acoustic events. Autonomous units investigate noise—use crouching for
-            quiet approaches.
-          </div>
-          <div>
-            <strong className="text-[#6ee7b7]">Echo Scanner [E].</strong> Pulses a 38m scan wave to
-            tag patrolling Sentinels, Lurkers, and Signal Cores.
-          </div>
-          <div>
-            <strong className="text-[#22d3ee]">Acoustic Decoy [G].</strong> Throws an emitter puck
-            that lures nearby machines away from checkpoints and pulls the Bulwark off-angle.
-          </div>
-          <div>
-            <strong className="text-[#f59e0b]">Bulwark Shield.</strong> Frontal energy plates
-            deflect direct fire. Flank behind its slow turn arc and strike the glowing mint rear
-            capacitor.
-          </div>
+        <div className="mt-4 space-y-2.5 border-t border-[#23303c] pt-4 text-sm text-[#bccbd8]">
+          {op.tacticalNotes.map((note, idx) => (
+            <div key={idx}>
+              <strong style={{ color: op.palette.accentHex }}>0{idx + 1}.</strong> {note}
+            </div>
+          ))}
+          {op.bossName && (
+            <div className="border border-[#f43f5e]/45 bg-[#1c1015] px-3 py-2 text-xs text-[#fecdd3]">
+              <strong className="uppercase text-[#fda4af]">Boss Threat:</strong> {op.bossName}
+            </div>
+          )}
         </div>
 
         <div className="mt-6 flex gap-2.5">
@@ -307,7 +437,7 @@ export const BriefingModal: React.FC<{ onClose: () => void; onStart: () => void 
             }}
             className="flex-1 border border-[#fbbf24] bg-[#f59e0b] py-2.5 font-display text-sm font-bold uppercase tracking-[0.12em] text-[#0e1419] hover:bg-[#fbbf24] cursor-pointer"
           >
-            Start Mission
+            Deploy {op.code}
           </button>
           <button
             type="button"
@@ -328,11 +458,22 @@ export const SettingsModal: React.FC<{
   onUpdate: (patch: Partial<GameSettings>) => void;
   onReset: () => void;
   onClearBestScore: () => void;
+  onResetProfile: () => void;
   onCalibrateGyro: () => void;
   onClose: () => void;
-}> = ({ settings, bestScore, onUpdate, onReset, onClearBestScore, onCalibrateGyro, onClose }) => {
+}> = ({
+  settings,
+  bestScore,
+  onUpdate,
+  onReset,
+  onClearBestScore,
+  onResetProfile,
+  onCalibrateGyro,
+  onClose,
+}) => {
   const [gyroNote, setGyroNote] = useState<string | null>(null);
   const [confirmClearBest, setConfirmClearBest] = useState(false);
+  const [confirmResetProfile, setConfirmResetProfile] = useState(false);
 
   useEscapeKey(true, onClose);
 
@@ -389,7 +530,6 @@ export const SettingsModal: React.FC<{
         </div>
 
         <div className="mt-4 space-y-4 text-xs">
-          {/* Quality Profile */}
           <div>
             <div className="mb-1.5 flex items-center justify-between text-[#a9bccd]">
               <span className="uppercase tracking-wider">Graphics Quality</span>
@@ -414,22 +554,40 @@ export const SettingsModal: React.FC<{
             </div>
           </div>
 
-          {/* Sliders */}
           <label className="block">
             <div className="mb-1 flex justify-between text-[#a9bccd]">
-              <span className="uppercase tracking-wider">Look Sensitivity</span>
+              <span className="uppercase tracking-wider">Horizontal Sensitivity</span>
               <span className="font-mono tabular-nums text-[#f1f5f9]">
                 {settings.sensitivity.toFixed(2)}×
               </span>
             </div>
             <input
               type="range"
-              aria-label="Look sensitivity"
+              aria-label="Horizontal sensitivity"
               min="0.3"
               max="2.5"
               step="0.05"
               value={settings.sensitivity}
               onChange={(e) => onUpdate({ sensitivity: parseFloat(e.target.value) })}
+              className="ev-slider"
+            />
+          </label>
+
+          <label className="block">
+            <div className="mb-1 flex justify-between text-[#a9bccd]">
+              <span className="uppercase tracking-wider">Vertical Sensitivity</span>
+              <span className="font-mono tabular-nums text-[#f1f5f9]">
+                {settings.verticalSensitivity.toFixed(2)}×
+              </span>
+            </div>
+            <input
+              type="range"
+              aria-label="Vertical sensitivity"
+              min="0.3"
+              max="2.5"
+              step="0.05"
+              value={settings.verticalSensitivity}
+              onChange={(e) => onUpdate({ verticalSensitivity: parseFloat(e.target.value) })}
               className="ev-slider"
             />
           </label>
@@ -508,9 +666,8 @@ export const SettingsModal: React.FC<{
             />
           </label>
 
-          {/* Touch Mode */}
           <div>
-            <div className="mb-1.5 text-[#a9bccd] uppercase tracking-wider">Touch Controls</div>
+            <div className="mb-1.5 uppercase tracking-wider text-[#a9bccd]">Touch Controls</div>
             <div className="grid grid-cols-3 gap-1.5">
               {(['auto', 'always', 'off'] as const).map((mode) => (
                 <button
@@ -530,8 +687,31 @@ export const SettingsModal: React.FC<{
             </div>
           </div>
 
-          {/* Toggles */}
           <div className="grid grid-cols-2 gap-2 pt-1">
+            <button
+              type="button"
+              aria-pressed={settings.showMinimap}
+              onClick={() => onUpdate({ showMinimap: !settings.showMinimap })}
+              className={`border px-3 py-2 text-left font-mono uppercase cursor-pointer ${
+                settings.showMinimap
+                  ? 'border-[#6ee7b7] bg-[#102624] text-[#6ee7b7]'
+                  : 'border-[#2f3f4d] bg-[#151e26] text-[#a9bccd]'
+              }`}
+            >
+              Minimap: {settings.showMinimap ? 'On' : 'Off'}
+            </button>
+            <button
+              type="button"
+              aria-pressed={settings.showPerfStats}
+              onClick={() => onUpdate({ showPerfStats: !settings.showPerfStats })}
+              className={`border px-3 py-2 text-left font-mono uppercase cursor-pointer ${
+                settings.showPerfStats
+                  ? 'border-[#22d3ee] bg-[#10232b] text-[#22d3ee]'
+                  : 'border-[#2f3f4d] bg-[#151e26] text-[#a9bccd]'
+              }`}
+            >
+              Perf Stats: {settings.showPerfStats ? 'On' : 'Off'}
+            </button>
             <button
               type="button"
               aria-pressed={settings.leftHanded}
@@ -592,33 +772,68 @@ export const SettingsModal: React.FC<{
           )}
           {gyroNote && <div className="font-mono text-[11px] text-[#9eb1c2]">{gyroNote}</div>}
 
-          {/* Compact Keyboard Reference */}
           <div className="border-t border-[#23303c] pt-3 font-mono text-[10px] leading-relaxed text-[#8ea2b3]">
             <div className="mb-1 uppercase tracking-wider text-[#cbd8e3]">Keyboard Bindings</div>
             WASD Move · Shift Sprint · C Crouch · Space Jump · Mouse Aim/Fire/ADS · R Reload ·
-            Q/1/2 Switch · E Scan · G Decoy · F Vault · M Mute · P/Esc Pause
+            Q/1/2 Switch · Tab Wheel · E Scan · G/H Gadgets · F Use/Vault · M Mute · P/Esc Pause
           </div>
 
-          {bestScore && (
-            <div className="flex items-center justify-between border-t border-[#23303c] pt-3">
-              <span className="font-mono text-[11px] text-[#9eb1c2]">
-                Best: {bestScore.score} PTS ({bestScore.rank})
-              </span>
-              {confirmClearBest ? (
+          <div className="space-y-2 border-t border-[#23303c] pt-3">
+            {bestScore && (
+              <div className="flex items-center justify-between">
+                <span className="font-mono text-[11px] text-[#9eb1c2]">
+                  Best: {bestScore.score} PTS ({bestScore.rank})
+                </span>
+                {confirmClearBest ? (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClearBestScore();
+                        setConfirmClearBest(false);
+                      }}
+                      className="border border-[#ef4444] bg-[#2a1414] px-2.5 py-1 font-mono text-[10px] uppercase text-[#fca5a5] cursor-pointer"
+                    >
+                      Confirm Clear
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClearBest(false)}
+                      className="font-mono text-[10px] uppercase text-[#8ea2b3] cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearBest(true)}
+                    className="inline-flex items-center gap-1 font-mono text-[10px] uppercase text-[#fca5a5]/90 hover:text-[#fca5a5] cursor-pointer"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    Clear Best
+                  </button>
+                )}
+              </div>
+            )}
+
+            <div className="flex items-center justify-between">
+              <span className="font-mono text-[11px] text-[#9eb1c2]">Campaign Save (v2)</span>
+              {confirmResetProfile ? (
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
                     onClick={() => {
-                      onClearBestScore();
-                      setConfirmClearBest(false);
+                      onResetProfile();
+                      setConfirmResetProfile(false);
                     }}
                     className="border border-[#ef4444] bg-[#2a1414] px-2.5 py-1 font-mono text-[10px] uppercase text-[#fca5a5] cursor-pointer"
                   >
-                    Confirm Clear
+                    Confirm Wipe
                   </button>
                   <button
                     type="button"
-                    onClick={() => setConfirmClearBest(false)}
+                    onClick={() => setConfirmResetProfile(false)}
                     className="font-mono text-[10px] uppercase text-[#8ea2b3] cursor-pointer"
                   >
                     Cancel
@@ -627,15 +842,15 @@ export const SettingsModal: React.FC<{
               ) : (
                 <button
                   type="button"
-                  onClick={() => setConfirmClearBest(true)}
+                  onClick={() => setConfirmResetProfile(true)}
                   className="inline-flex items-center gap-1 font-mono text-[10px] uppercase text-[#fca5a5]/90 hover:text-[#fca5a5] cursor-pointer"
                 >
                   <Trash2 className="h-3 w-3" />
-                  Clear Best
+                  Reset Profile
                 </button>
               )}
             </div>
-          )}
+          </div>
         </div>
 
         <div className="mt-6 flex items-center justify-between gap-3 border-t border-[#23303c] pt-4">

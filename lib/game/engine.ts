@@ -10,9 +10,21 @@ import {
   stepEnemies,
 } from './ai';
 import { GameAudio } from './audio';
+import {
+  DIFFICULTY_MAP,
+  GADGET_MAP,
+  OPERATION_MAP,
+  WEAPON_LIST,
+  computeEffectiveWeaponStats,
+} from './campaignData';
 import { buildLevelGeometry, BuiltLevel } from './levelBuilder';
 import { buildLevelData, getZoneAt, LevelDefinition } from './levelData';
-import { calculateFinalScore, computeMissionSnapshot, saveBestScore } from './mission';
+import {
+  calculateFinalScore,
+  calculateMissionRewards,
+  computeMissionSnapshot,
+  saveBestScore,
+} from './mission';
 import {
   buildCorePedestal,
   buildDecoyMesh,
@@ -30,16 +42,21 @@ import {
   raycastWorld,
   rayIntersectsCylinder,
 } from './physics';
+import { computePlayerStats, createDefaultProfile } from './progression';
 import { createMaterialLibrary, MaterialLibrary } from './textures';
 import {
   BestScoreRecord,
-  DecoyEntity,
+  DeployedGadgetEntity,
   ENEMY_SPECS,
   EnemyActor,
+  GadgetId,
   GamePhase,
   GameSettings,
   HudSnapshot,
+  InteractableSpec,
+  OperationId,
   PLAYER_CONSTANTS,
+  PlayerProfile,
   ProjectedMarker,
   WEAPON_SPECS,
   WeaponId,
@@ -82,9 +99,21 @@ interface PickupRuntime {
   mesh: THREE.Group;
 }
 
+interface GadgetSlotRuntime {
+  id: GadgetId;
+  charges: number;
+  maxCharges: number;
+  cooldown: number;
+}
+
 export interface EngineCallbacks {
   onHudUpdate: (snapshot: HudSnapshot) => void;
   onBestScoreUpdate: (record: BestScoreRecord) => void;
+  onMissionOutcome?: (outcome: NonNullable<HudSnapshot['outcome']>) => {
+    leveledUp: boolean;
+    isNewBest: boolean;
+    nextOpId: OperationId | null;
+  };
   onReady: () => void;
   onContextLostChange?: (lost: boolean) => void;
 }
@@ -104,7 +133,6 @@ function detectSoftwareGl(): boolean {
   }
 }
 
-// Pre-allocated module-scope scratch objects to eliminate GC inside animation loop
 const _vA = new THREE.Vector3();
 const _vB = new THREE.Vector3();
 const _dir = new THREE.Vector3();
@@ -112,11 +140,14 @@ const _dummy = new THREE.Object3D();
 const _colTmp = new THREE.Color();
 const _flashCol = new THREE.Color(0xffffff);
 const _shieldHitCol = new THREE.Color('#67e8f9');
+const _empCol = new THREE.Color('#38bdf8');
 
 export class EchoVaultEngine {
   private container: HTMLElement;
   private callbacks: EngineCallbacks;
   private settings: GameSettings;
+  private profile: PlayerProfile;
+  private operationId: OperationId = 'op1';
   private readonly isSoftwareGl: boolean;
 
   private renderer: THREE.WebGLRenderer;
@@ -132,31 +163,25 @@ export class EchoVaultEngine {
   private activeWeapon: WeaponId = 'kestrel';
   private weaponSwitchTimer = 0;
   private targetSwitchWeapon: WeaponId | null = null;
-  private weaponAmmo: Record<WeaponId, number> = {
-    kestrel: WEAPON_SPECS.kestrel.magSize,
-    arc9: WEAPON_SPECS.arc9.magSize,
-  };
-  private weaponReserve: Record<WeaponId, number> = {
-    kestrel: WEAPON_SPECS.kestrel.startReserve,
-    arc9: WEAPON_SPECS.arc9.startReserve,
-  };
+  private weaponAmmo: Record<WeaponId, number>;
+  private weaponReserve: Record<WeaponId, number>;
 
   private enemies: EnemyActor[] = [];
   private enemyRigs = new Map<string, EnemyRig>();
   private cores: CoreRuntime[] = [];
   private pickups: PickupRuntime[] = [];
-  private decoys: DecoyEntity[] = [];
-  private decoyMeshes = new Map<number, THREE.Group>();
-  private nextDecoyId = 1;
+  private interactables: InteractableSpec[] = [];
+  private hologramsRevealed = new Set<string>();
+  private deployedGadgets: DeployedGadgetEntity[] = [];
+  private gadgetMeshes = new Map<number, THREE.Group>();
+  private nextGadgetId = 1;
   private soundBus = createSoundBus();
 
-  // Pooled particles (InstancedMesh) & tracers
   private particleMesh: THREE.InstancedMesh;
   private particles: ParticleSlot[] = [];
   private particleCursor = 0;
   private tracers: TracerSlot[] = [];
 
-  // Scanner wave ring effect
   private scannerWaveMesh: THREE.Mesh;
   private scannerWaveMat: THREE.MeshBasicMaterial;
   private scannerWaveRadius = 0;
@@ -168,22 +193,27 @@ export class EchoVaultEngine {
   private py = 0;
   private pz = -3.2;
   private vy = 0;
-  private yaw = 0; // 0 looks along -Z
+  private yaw = 0;
   private pitch = 0;
   private grounded = true;
   private coyoteTimer = 0;
   private jumpBufferTimer = 0;
   private crouching = false;
+  private inWater = false;
   private eyeOffsetY = PLAYER_CONSTANTS.eyeStand;
   private walkDist = 0;
   private footstepDist = 0;
   private hp = PLAYER_CONSTANTS.maxHp;
+  private maxHp = PLAYER_CONSTANTS.maxHp;
+  private armor = PLAYER_CONSTANTS.maxArmor;
+  private maxArmor = PLAYER_CONSTANTS.maxArmor;
   private damageGhostHp = PLAYER_CONSTANTS.maxHp;
   private damageFlash = 0;
   private damageDirAngle: number | null = null;
   private damageDirTimer = 0;
+  private screamerDisrupt = 0;
 
-  // Vault interpolation state
+  // Vault interpolation
   private vaulting = false;
   private vaultTimer = 0;
   private vaultDuration = 0.34;
@@ -203,18 +233,28 @@ export class EchoVaultEngine {
   private hitstopTimer = 0;
   private trauma = 0;
   private hitmarkerKind: HudSnapshot['hitmarkerKind'] = 'none';
+  private hitmarkerRegion: HudSnapshot['hitmarkerRegion'] = null;
   private hitmarkerSeq = 0;
   private noiseLevel = 0;
 
   // Tools
   private scannerCooldown = 0;
   private scannerActiveTimer = 0;
-  private decoyCount = 2;
-  private decoyCooldown = 0;
+  private gadgetSlots: [GadgetSlotRuntime, GadgetSlotRuntime];
+  private jammerActiveTimer = 0;
 
-  // Mission & stats
+  // Mission & progression state
   private coresCollected = new Set<number>();
+  private intelUnlockedThisRun: string[] = [];
+  private bonusSalvage = 0;
+  private bonusCredits = 0;
   private finalWaveActive = false;
+  private waterDrained = false;
+  private powerRestored = false;
+  private lasersDisabled = true;
+  private alarmTriggered = false;
+  private choirChoice: 'purge' | 'contain' | null = null;
+  private lastBossPhase = 1;
   private elapsedSeconds = 0;
   private score = 0;
   private kills = 0;
@@ -227,7 +267,7 @@ export class EchoVaultEngine {
   private simTime = 0;
   private titleTourTime = 0;
 
-  // Input state (unified keyboard + mouse + touch + gyro)
+  // Input state
   private keys = new Set<string>();
   private mouseDown = false;
   private pointerLocked = false;
@@ -241,22 +281,43 @@ export class EchoVaultEngine {
   private gyroActive = false;
   private modalOpen = false;
 
-  // Loop & performance tracking
+  // Loop & perf stats
   private frameId = 0;
   private lastTimestamp = 0;
   private disposed = false;
   private hudEmitTimer = 0;
   private fpsSamples: number[] = [];
   private fpsEstimate = 60;
+  private lastFrameMs = 16.6;
   private dynamicScale = 1.0;
   private resizeObserver: ResizeObserver | null = null;
   private contextLost = false;
 
-  constructor(container: HTMLElement, settings: GameSettings, callbacks: EngineCallbacks) {
+  constructor(
+    container: HTMLElement,
+    settings: GameSettings,
+    callbacks: EngineCallbacks,
+    initialProfile?: PlayerProfile,
+    initialOpId: OperationId = 'op1'
+  ) {
     this.container = container;
     this.settings = { ...settings };
     this.callbacks = callbacks;
+    this.profile = initialProfile ?? createDefaultProfile();
+    this.operationId = initialOpId;
     this.isSoftwareGl = detectSoftwareGl();
+
+    this.weaponAmmo = {} as Record<WeaponId, number>;
+    this.weaponReserve = {} as Record<WeaponId, number>;
+    for (const w of WEAPON_LIST) {
+      this.weaponAmmo[w] = WEAPON_SPECS[w].magSize;
+      this.weaponReserve[w] = WEAPON_SPECS[w].startReserve;
+    }
+
+    this.gadgetSlots = [
+      { id: 'decoy', charges: 2, maxCharges: 4, cooldown: 0 },
+      { id: 'emp_mine', charges: 2, maxCharges: 3, cooldown: 0 },
+    ];
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: !this.isSoftwareGl,
@@ -278,20 +339,19 @@ export class EchoVaultEngine {
     this.renderer.domElement.style.height = '100%';
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color('#0e1419');
-    this.scene.fog = new THREE.FogExp2('#0e1419', 0.0155);
+    const opPal = OPERATION_MAP[this.operationId].palette;
+    this.scene.background = new THREE.Color(opPal.bgHex);
+    this.scene.fog = new THREE.FogExp2(opPal.fogHex, opPal.fogDensity);
 
-    // Mandatory studio environment map for crisp steel/copper/glass PBR reflections
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     pmrem.dispose();
 
-    this.camera = new THREE.PerspectiveCamera(settings.fov, width / Math.max(1, height), 0.08, 180);
+    this.camera = new THREE.PerspectiveCamera(settings.fov, width / Math.max(1, height), 0.08, 190);
     this.camera.rotation.order = 'YXZ';
     this.scene.add(this.camera);
 
-    // Warm/cool 3-point lighting rig
-    const hemi = new THREE.HemisphereLight('#92b8d4', '#1d2228', 0.92);
+    const hemi = new THREE.HemisphereLight('#92b8d4', '#1d2228', 0.96);
     this.scene.add(hemi);
 
     const keyDir = new THREE.DirectionalLight('#ffe4b8', 1.25);
@@ -314,26 +374,28 @@ export class EchoVaultEngine {
     rimDir.position.set(-18, 14, -45);
     this.scene.add(rimDir);
 
-    // Build level & PBR materials
     this.mats = createMaterialLibrary(this.renderer, this.isSoftwareGl);
-    this.level = buildLevelData();
+    this.level = buildLevelData(this.operationId);
     this.builtLevel = buildLevelGeometry(this.level, this.mats, settings.quality, this.isSoftwareGl);
     this.scene.add(this.builtLevel.group);
 
-    // First-person weapon rigs mounted to camera
     this.weaponRigs = {
       kestrel: buildWeaponRig('kestrel', this.mats),
       arc9: buildWeaponRig('arc9', this.mats),
+      morrow12: buildWeaponRig('morrow12', this.mats),
+      vesper: buildWeaponRig('vesper', this.mats),
+      hush: buildWeaponRig('hush', this.mats),
+      bastion: buildWeaponRig('bastion', this.mats),
     };
-    this.weaponRoot.add(this.weaponRigs.kestrel.group);
-    this.weaponRoot.add(this.weaponRigs.arc9.group);
-    this.weaponRigs.arc9.group.visible = false;
+    for (const w of WEAPON_LIST) {
+      this.weaponRigs[w].group.visible = w === 'kestrel';
+      this.weaponRoot.add(this.weaponRigs[w].group);
+    }
     this.weaponRoot.position.set(0.22, -0.2, -0.34);
-    this.weaponRoot.visible = false; // Hidden during title tour
+    this.weaponRoot.visible = false;
     this.camera.add(this.weaponRoot);
 
-    // Pooled spark/fragment particles (InstancedMesh)
-    const maxParticles = 120;
+    const maxParticles = 140;
     const pGeo = new THREE.BoxGeometry(0.09, 0.09, 0.09);
     const pMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
     this.particleMesh = new THREE.InstancedMesh(pGeo, pMat, maxParticles);
@@ -360,9 +422,11 @@ export class EchoVaultEngine {
     }
     this.particleMesh.instanceMatrix.needsUpdate = true;
 
-    // Pooled tracer lines
-    for (let i = 0; i < 12; i++) {
-      const geo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -1)]);
+    for (let i = 0; i < 16; i++) {
+      const geo = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(),
+        new THREE.Vector3(0, 0, -1),
+      ]);
       const mat = new THREE.LineBasicMaterial({ color: '#22d3ee', transparent: true, opacity: 0 });
       const line = new THREE.Line(geo, mat);
       line.visible = false;
@@ -370,7 +434,6 @@ export class EchoVaultEngine {
       this.tracers.push({ mesh: line, mat, life: 0 });
     }
 
-    // Echo Scanner expanding wave ring
     this.scannerWaveMat = new THREE.MeshBasicMaterial({
       color: '#6ee7b7',
       transparent: true,
@@ -402,22 +465,80 @@ export class EchoVaultEngine {
     this.startLoop();
   }
 
-  private initEntities() {
-    // Clear existing entities if restarting
-    for (const rig of this.enemyRigs.values()) this.scene.remove(rig.group);
-    this.enemyRigs.clear();
-    for (const c of this.cores) this.scene.remove(c.group);
-    this.cores = [];
-    for (const p of this.pickups) this.scene.remove(p.mesh);
-    this.pickups = [];
-    for (const m of this.decoyMeshes.values()) this.scene.remove(m);
-    this.decoyMeshes.clear();
-    this.decoys = [];
-    this.soundBus = createSoundBus();
+  public setProfile(profile: PlayerProfile) {
+    this.profile = profile;
+  }
 
-    // Enemies
+  private getEffectiveWeapon(id: WeaponId) {
+    return computeEffectiveWeaponStats(id, this.profile.weaponConfigs[id], this.profile.skills);
+  }
+
+  private rebuildLevelForOperation(opId: OperationId) {
+    if (this.operationId === opId && this.builtLevel) return;
+    this.operationId = opId;
+    this.scene.remove(this.builtLevel.group);
+    this.builtLevel.dispose();
+
+    const opPal = OPERATION_MAP[opId].palette;
+    this.scene.background = new THREE.Color(opPal.bgHex);
+    this.scene.fog = new THREE.FogExp2(opPal.fogHex, opPal.fogDensity);
+
+    this.level = buildLevelData(opId);
+    this.builtLevel = buildLevelGeometry(this.level, this.mats, this.settings.quality, this.isSoftwareGl);
+    this.scene.add(this.builtLevel.group);
+  }
+
+  private initEntities() {
+    for (const rig of this.enemyRigs.values()) {
+      this.scene.remove(rig.group);
+      this.disposeObjectGeometries(rig.group);
+    }
+    this.enemyRigs.clear();
+    for (const c of this.cores) {
+      this.scene.remove(c.group);
+      this.disposeObjectGeometries(c.group);
+    }
+    this.cores = [];
+    for (const p of this.pickups) {
+      this.scene.remove(p.mesh);
+      this.disposeObjectGeometries(p.mesh);
+    }
+    this.pickups = [];
+    for (const m of this.gadgetMeshes.values()) {
+      this.scene.remove(m);
+      this.disposeObjectGeometries(m);
+    }
+    this.gadgetMeshes.clear();
+    this.deployedGadgets = [];
+    this.soundBus = createSoundBus();
+    this.hologramsRevealed.clear();
+
+    // Clone interactables so completed flags reset cleanly per run
+    this.interactables = this.level.interactables.map((i) => ({ ...i, completed: false }));
+    for (const inter of this.interactables) {
+      const m = this.builtLevel.interactableMeshes.get(inter.id);
+      if (m) m.visible = true;
+    }
+    for (const h of this.builtLevel.hologramMeshes) {
+      h.group.visible = true;
+    }
+    for (const lg of this.builtLevel.laserMeshes) {
+      lg.group.visible = true;
+    }
+    for (const w of this.builtLevel.waterMeshes) {
+      w.mesh.position.y = w.baseY;
+    }
+    for (const dm of this.builtLevel.doorMeshes.values()) {
+      dm.position.y = 1.8;
+    }
+    // Re-solidify any previously opened doors
+    for (const b of this.level.colliders) {
+      if (b.doorId) b.solid = true;
+    }
+
+    const diff = DIFFICULTY_MAP[this.profile.difficulty];
     this.enemies = this.level.spawns.map((s) => {
-      const e = createEnemyFromSpawn(s);
+      const e = createEnemyFromSpawn(s, diff);
       const rig = buildEnemyRig(e.type, this.mats);
       rig.group.position.set(e.x, e.y, e.z);
       rig.group.rotation.y = e.yaw;
@@ -427,7 +548,6 @@ export class EchoVaultEngine {
       return e;
     });
 
-    // Signal Cores
     for (const spec of this.level.cores) {
       const built = buildCorePedestal(this.mats);
       built.group.position.set(spec.x, spec.y, spec.z);
@@ -435,7 +555,6 @@ export class EchoVaultEngine {
       this.cores.push({ spec, collected: false, ...built });
     }
 
-    // Pickups
     for (const spec of this.level.pickups) {
       const mesh = buildPickupMesh(spec.kind, this.mats);
       mesh.position.set(spec.x, spec.y, spec.z);
@@ -443,7 +562,6 @@ export class EchoVaultEngine {
       this.pickups.push({ spec, collected: false, mesh });
     }
 
-    // Reset Extraction door to locked red
     this.builtLevel.extractionDoorMat.emissive.set('#ef4444');
     this.builtLevel.extractionLight.color.set('#ef4444');
   }
@@ -454,13 +572,15 @@ export class EchoVaultEngine {
       return;
     }
     const maxCap = this.settings.quality === 'low' ? 1.0 : this.settings.quality === 'medium' ? 1.5 : 2.0;
-    this.renderer.setPixelRatio(Math.max(0.75, Math.min(window.devicePixelRatio || 1, maxCap) * this.dynamicScale));
+    this.renderer.setPixelRatio(
+      Math.max(0.75, Math.min(window.devicePixelRatio || 1, maxCap) * this.dynamicScale)
+    );
   }
 
   private setBodyState(phase: GamePhase) {
     if (typeof document === 'undefined') return;
     document.body.dataset.state =
-      phase === 'victory' || phase === 'defeat' ? 'gameover' : phase;
+      phase === 'victory' || phase === 'defeat' || phase === 'campaign_complete' ? 'gameover' : phase;
   }
 
   public updateSettings(next: GameSettings) {
@@ -475,23 +595,19 @@ export class EchoVaultEngine {
     this.applyPixelRatio();
   }
 
-  public startMission() {
+  public startMission(opId?: OperationId, profileOverride?: PlayerProfile) {
+    if (profileOverride) this.profile = profileOverride;
+    const targetOp = opId ?? this.operationId;
+    if (targetOp !== this.operationId) {
+      this.rebuildLevelForOperation(targetOp);
+    }
+
     this.audio.unlock();
     this.audio.setAmbientPaused(false);
-    this.keys.clear();
-    this.mouseDown = false;
-    this.touchFire = false;
-    this.touchAds = false;
-    this.touchMoveX = 0;
-    this.touchMoveY = 0;
-    this.touchSprint = false;
-    this.triggerPulledThisPress = false;
-    this.gyroActive = false;
-    this.gyroLastAlpha = null;
-    this.gyroLastBeta = null;
+    this.clearActiveInputs();
     this.noiseLevel = 0;
 
-    // Reset player & simulation state
+    const pStats = computePlayerStats(this.profile.skills);
     const sp = this.level.playerSpawn;
     this.px = sp.x;
     this.py = sp.y;
@@ -503,27 +619,31 @@ export class EchoVaultEngine {
     this.coyoteTimer = 0;
     this.jumpBufferTimer = 0;
     this.crouching = false;
+    this.inWater = false;
     this.eyeOffsetY = PLAYER_CONSTANTS.eyeStand;
     this.vaulting = false;
-    this.hp = PLAYER_CONSTANTS.maxHp;
-    this.damageGhostHp = PLAYER_CONSTANTS.maxHp;
+    this.maxHp = pStats.maxHp;
+    this.hp = this.maxHp;
+    this.maxArmor = pStats.maxArmor;
+    this.armor = this.maxArmor;
+    this.damageGhostHp = this.maxHp;
     this.damageFlash = 0;
     this.damageDirAngle = null;
     this.damageDirTimer = 0;
+    this.screamerDisrupt = 0;
 
-    this.activeWeapon = 'kestrel';
+    // Sync weapon ammo & attachments
+    this.activeWeapon = this.profile.primaryWeapon;
     this.weaponSwitchTimer = 0;
     this.targetSwitchWeapon = null;
-    this.weaponRigs.kestrel.group.visible = true;
-    this.weaponRigs.arc9.group.visible = false;
-    this.weaponAmmo = {
-      kestrel: WEAPON_SPECS.kestrel.magSize,
-      arc9: WEAPON_SPECS.arc9.magSize,
-    };
-    this.weaponReserve = {
-      kestrel: WEAPON_SPECS.kestrel.startReserve,
-      arc9: WEAPON_SPECS.arc9.startReserve,
-    };
+    for (const w of WEAPON_LIST) {
+      const eff = this.getEffectiveWeapon(w);
+      this.weaponAmmo[w] = eff.magSize;
+      this.weaponReserve[w] = eff.startReserve;
+      this.weaponRigs[w].group.visible = w === this.activeWeapon;
+      this.weaponRigs[w].suppressorMesh.visible = eff.suppressed;
+    }
+
     this.reloading = false;
     this.reloadTimer = 0;
     this.fireCooldown = 0;
@@ -534,16 +654,42 @@ export class EchoVaultEngine {
     this.trauma = 0;
     this.hitstopTimer = 0;
     this.hitmarkerKind = 'none';
+    this.hitmarkerRegion = null;
 
+    // Setup 2 equipped gadget slots
+    const g0Spec = GADGET_MAP[this.profile.equippedGadgets[0]];
+    const g1Spec = GADGET_MAP[this.profile.equippedGadgets[1]];
+    this.gadgetSlots = [
+      {
+        id: g0Spec.id,
+        charges: Math.min(g0Spec.maxCharges + pStats.gadgetBonusCharges, g0Spec.startCharges + pStats.gadgetBonusCharges),
+        maxCharges: g0Spec.maxCharges + pStats.gadgetBonusCharges,
+        cooldown: 0,
+      },
+      {
+        id: g1Spec.id,
+        charges: Math.min(g1Spec.maxCharges + pStats.gadgetBonusCharges, g1Spec.startCharges + pStats.gadgetBonusCharges),
+        maxCharges: g1Spec.maxCharges + pStats.gadgetBonusCharges,
+        cooldown: 0,
+      },
+    ];
+    this.jammerActiveTimer = 0;
     this.scannerCooldown = 0;
     this.scannerActiveTimer = 0;
     this.scannerWaveActive = false;
     this.scannerWaveMesh.visible = false;
-    this.decoyCount = 2;
-    this.decoyCooldown = 0;
 
     this.coresCollected.clear();
+    this.intelUnlockedThisRun = [];
+    this.bonusSalvage = 0;
+    this.bonusCredits = 0;
     this.finalWaveActive = false;
+    this.waterDrained = false;
+    this.powerRestored = false;
+    this.lasersDisabled = targetOp !== 'op3';
+    this.alarmTriggered = false;
+    this.choirChoice = null;
+    this.lastBossPhase = 1;
     this.elapsedSeconds = 0;
     this.score = 0;
     this.kills = 0;
@@ -551,30 +697,20 @@ export class EchoVaultEngine {
     this.shotsHit = 0;
     this.damageTaken = 0;
     this.outcome = null;
-    this.pushNotice('Mission started — Recover 3 Signal Cores', 3.4);
+
+    const opMeta = OPERATION_MAP[targetOp];
+    this.pushNotice(`${opMeta.code}: ${opMeta.name} — Recover 3 Signal Cores`, 3.6);
 
     this.initEntities();
     this.weaponRoot.visible = true;
     this.phase = 'playing';
     this.setBodyState('playing');
     this.emitHud();
-
-    // Attempt fullscreen / landscape orientation lock gracefully on explicit user gesture
-    try {
-      const ori = screen.orientation as unknown as { lock?: (o: string) => Promise<void> };
-      if (typeof window !== 'undefined' && window.innerWidth <= 960 && ori?.lock) {
-        ori.lock('landscape').catch(() => undefined);
-      }
-    } catch {
-      // Orientation lock unsupported — rotate overlay handles gracefully
-    }
   }
 
   public setModalOpen(open: boolean) {
     this.modalOpen = open;
-    if (open) {
-      this.clearActiveInputs();
-    }
+    if (open) this.clearActiveInputs();
   }
 
   private clearActiveInputs() {
@@ -630,7 +766,7 @@ export class EchoVaultEngine {
         if (res && typeof res.catch === 'function') res.catch(() => undefined);
       }
     } catch {
-      // Ignore in sandboxed/mobile browsers
+      // ignore
     }
   }
 
@@ -642,7 +778,6 @@ export class EchoVaultEngine {
     }
   }
 
-  // Touch & external action hooks
   public setTouchMove(x: number, y: number, sprinting: boolean) {
     this.touchMoveX = clamp(x, -1, 1);
     this.touchMoveY = clamp(y, -1, 1);
@@ -651,10 +786,10 @@ export class EchoVaultEngine {
 
   public addLookDelta(dxPx: number, dyPx: number, isTouch = false) {
     if (this.phase !== 'playing') return;
-    const sens = (isTouch ? 0.0044 : 0.0022) * this.settings.sensitivity;
+    const base = isTouch ? 0.0044 : 0.0022;
     const ySign = this.settings.invertY ? 1 : -1;
-    this.yaw -= dxPx * sens;
-    this.pitch = clamp(this.pitch + dyPx * sens * ySign, -1.32, 1.32);
+    this.yaw -= dxPx * base * this.settings.sensitivity;
+    this.pitch = clamp(this.pitch + dyPx * base * this.settings.verticalSensitivity * ySign, -1.32, 1.32);
   }
 
   public setTouchFire(firing: boolean) {
@@ -671,11 +806,11 @@ export class EchoVaultEngine {
 
   public triggerReload() {
     if (this.phase !== 'playing' || this.reloading) return;
-    const spec = WEAPON_SPECS[this.activeWeapon];
-    if (this.weaponAmmo[this.activeWeapon] >= spec.magSize) return;
+    const eff = this.getEffectiveWeapon(this.activeWeapon);
+    if (this.weaponAmmo[this.activeWeapon] >= eff.magSize) return;
     if (this.weaponReserve[this.activeWeapon] <= 0) return;
     this.reloading = true;
-    this.reloadTimer = spec.reloadTime;
+    this.reloadTimer = eff.reloadTime;
     this.audio.playReload();
   }
 
@@ -697,18 +832,33 @@ export class EchoVaultEngine {
 
   public triggerWeaponSwitch(to?: WeaponId) {
     if (this.phase !== 'playing') return;
-    const next: WeaponId = to ?? (this.activeWeapon === 'kestrel' ? 'arc9' : 'kestrel');
+    const next: WeaponId =
+      to ??
+      (this.activeWeapon === this.profile.primaryWeapon
+        ? this.profile.secondaryWeapon
+        : this.profile.primaryWeapon);
     if (next === this.activeWeapon) return;
     this.targetSwitchWeapon = next;
-    this.weaponSwitchTimer = 0.28;
+    this.weaponSwitchTimer = this.getEffectiveWeapon(next).switchTime;
     this.reloading = false;
     this.reloadTimer = 0;
     this.audio.playReload();
   }
 
+  public selectWeapon(weaponId: WeaponId) {
+    if (
+      !this.profile.unlockedWeapons.includes(weaponId) &&
+      !this.profile.showcaseUnlockAll
+    ) {
+      return;
+    }
+    this.triggerWeaponSwitch(weaponId);
+  }
+
   public triggerScanner() {
     if (this.phase !== 'playing' || this.scannerCooldown > 0) return;
-    this.scannerCooldown = PLAYER_CONSTANTS.scannerCooldown;
+    const pStats = computePlayerStats(this.profile.skills);
+    this.scannerCooldown = pStats.scannerCooldown;
     this.scannerActiveTimer = PLAYER_CONSTANTS.scannerDuration;
     this.scannerWaveRadius = 1.0;
     this.scannerWaveActive = true;
@@ -720,48 +870,92 @@ export class EchoVaultEngine {
     let found = 0;
     for (const e of this.enemies) {
       if (!e.active || e.state === 'destroyed') continue;
-      const d = Math.hypot(e.x - this.px, e.z - this.pz);
-      if (d <= PLAYER_CONSTANTS.scannerRadius) {
+      if (Math.hypot(e.x - this.px, e.z - this.pz) <= pStats.scannerRadius) {
         e.scannedTimer = PLAYER_CONSTANTS.scannerDuration;
         found++;
+      }
+    }
+    for (const h of this.builtLevel.hologramMeshes) {
+      if (Math.hypot(h.group.position.x - this.px, h.group.position.z - this.pz) <= pStats.scannerRadius) {
+        h.group.visible = false;
+        this.hologramsRevealed.add(h.id);
       }
     }
     this.pushNotice(found > 0 ? `Echo scan: ${found} hostile${found === 1 ? '' : 's'} tagged` : 'Echo scan: sector clear', 2.2);
   }
 
-  public triggerDecoy() {
-    if (this.phase !== 'playing' || this.decoyCooldown > 0 || this.decoyCount <= 0) return;
-    this.decoyCount--;
-    this.decoyCooldown = PLAYER_CONSTANTS.decoyCooldown;
-    this.audio.playDecoyPing();
+  public triggerGadget(slotIdx: 0 | 1) {
+    if (this.phase !== 'playing') return;
+    const slot = this.gadgetSlots[slotIdx];
+    if (!slot || slot.cooldown > 0 || slot.charges <= 0) return;
+    const spec = GADGET_MAP[slot.id];
+    const pStats = computePlayerStats(this.profile.skills);
+
+    slot.charges--;
+    slot.cooldown = spec.cooldown * pStats.gadgetCooldownMult;
+    this.audio.playGadget(slot.id);
 
     const fwdX = -Math.sin(this.yaw);
     const fwdZ = -Math.cos(this.yaw);
     const cosP = Math.cos(this.pitch);
-    const id = this.nextDecoyId++;
-    const entity: DecoyEntity = {
+    const id = this.nextGadgetId++;
+    const entity: DeployedGadgetEntity = {
       id,
+      kind: slot.id,
       x: this.px + fwdX * 0.7,
       y: this.py + 1.35,
       z: this.pz + fwdZ * 0.7,
-      vx: fwdX * cosP * 11.5,
-      vy: Math.sin(this.pitch) * 8.0 + 3.2,
-      vz: fwdZ * cosP * 11.5,
+      vx: fwdX * cosP * 11.2,
+      vy: Math.sin(this.pitch) * 7.6 + 3.0,
+      vz: fwdZ * cosP * 11.2,
       landed: false,
-      life: PLAYER_CONSTANTS.decoyLife,
+      life: spec.duration,
+      maxLife: spec.duration,
       pulseTimer: 0.25,
+      triggered: false,
     };
-    this.decoys.push(entity);
-    const mesh = buildDecoyMesh(this.mats);
+    this.deployedGadgets.push(entity);
+
+    const color =
+      slot.id === 'emp_mine'
+        ? 'blue'
+        : slot.id === 'jammer'
+          ? 'violet'
+          : slot.id === 'resonance_charge'
+            ? 'amber'
+            : 'cyan';
+    const mesh = buildDecoyMesh(this.mats, color);
     mesh.position.set(entity.x, entity.y, entity.z);
     this.scene.add(mesh);
-    this.decoyMeshes.set(id, mesh);
-    this.pushNotice('Acoustic Decoy deployed', 2.0);
+    this.gadgetMeshes.set(id, mesh);
+
+    if (slot.id === 'jammer') {
+      this.jammerActiveTimer = Math.max(this.jammerActiveTimer, spec.duration);
+    }
+    this.pushNotice(`${spec.name} deployed`, 2.0);
+  }
+
+  public triggerDecoy() {
+    const idx = this.gadgetSlots.findIndex((g) => g.id === 'decoy');
+    this.triggerGadget(idx >= 0 ? (idx as 0 | 1) : 0);
+  }
+
+  private findNearbyInteractable(): InteractableSpec | null {
+    let best: InteractableSpec | null = null;
+    let bestDist = 3.2;
+    for (const inter of this.interactables) {
+      if (inter.completed) continue;
+      const d = Math.hypot(inter.x - this.px, inter.z - this.pz);
+      if (d < bestDist) {
+        bestDist = d;
+        best = inter;
+      }
+    }
+    return best;
   }
 
   public triggerInteractOrVault() {
     if (this.phase !== 'playing') return;
-    // Check vault first
     const fwdX = -Math.sin(this.yaw);
     const fwdZ = -Math.cos(this.yaw);
     const vault = findVaultTarget(this.px, this.py, this.pz, fwdX, fwdZ, this.level.colliders);
@@ -771,19 +965,106 @@ export class EchoVaultEngine {
       this.vaultStart.set(this.px, this.py, this.pz);
       this.vaultEnd.set(vault.targetX, vault.targetY, vault.targetZ);
       this.grounded = false;
+      const noiseMult = computePlayerStats(this.profile.skills).noiseMult;
       this.noiseLevel = Math.max(this.noiseLevel, 0.55);
-      emitSoundEvent(this.soundBus, this.px, this.py, this.pz, 14, 0.55, 'player_vault', this.simTime);
-      this.audio.playFootstep(true);
+      emitSoundEvent(this.soundBus, this.px, this.py, this.pz, 14 * noiseMult, 0.55, 'player_vault', this.simTime);
+      this.audio.playFootstep(true, this.inWater);
       return;
     }
 
-    // Also allow manual pickup of nearby Signal Core
     for (const c of this.cores) {
-      if (c.collected) continue;
-      if (Math.hypot(c.spec.x - this.px, c.spec.z - this.pz) < 3.4) {
+      if (!c.collected && Math.hypot(c.spec.x - this.px, c.spec.z - this.pz) < 3.4) {
         this.collectCore(c);
         return;
       }
+    }
+
+    const inter = this.findNearbyInteractable();
+    if (inter) {
+      this.activateInteractable(inter);
+    }
+  }
+
+  private activateInteractable(inter: InteractableSpec) {
+    if (inter.completed) return;
+    inter.completed = true;
+    this.audio.playInteract();
+    const mesh = this.builtLevel.interactableMeshes.get(inter.id);
+    if (mesh) mesh.scale.set(0.95, 0.88, 0.95);
+
+    if (inter.rewardSalvage) this.bonusSalvage += inter.rewardSalvage;
+    if (inter.rewardCredits) this.bonusCredits += inter.rewardCredits;
+
+    if (inter.kind === 'terminal' && inter.targetDoorId) {
+      for (const b of this.level.colliders) {
+        if (b.doorId === inter.targetDoorId) b.solid = false;
+      }
+      const dm = this.builtLevel.doorMeshes.get(inter.targetDoorId);
+      if (dm) dm.position.y = 5.4;
+      emitSoundEvent(this.soundBus, inter.x, inter.y, inter.z, 18, 0.65, 'door', this.simTime);
+      this.pushNotice('Security door unlocked!', 2.6);
+    } else if (inter.kind === 'weapon_cache') {
+      this.armor = this.maxArmor;
+      for (const w of WEAPON_LIST) {
+        this.weaponReserve[w] = this.getEffectiveWeapon(w).maxReserve;
+      }
+      this.pushNotice('Cache looted: Armor & Ammo full + Salvage!', 2.8);
+    } else if (inter.kind === 'power_generator') {
+      this.powerRestored = true;
+      this.pushNotice('Emergency power restored — Lights online', 2.8);
+    } else if (inter.kind === 'water_valve') {
+      this.waterDrained = true;
+      for (const w of this.builtLevel.waterMeshes) {
+        w.mesh.position.y = -0.3;
+      }
+      for (const wv of this.level.waterVolumes) {
+        wv.depth = 0;
+      }
+      this.pushNotice('Coolant sump drained — Movement restored', 3.0);
+    } else if (inter.kind === 'electric_hazard') {
+      this.audio.playElectricShock();
+      let shocked = 0;
+      for (const e of this.enemies) {
+        if (!e.active || e.state === 'destroyed') continue;
+        const inFlood = this.level.waterVolumes.some(
+          (w) => w.depth > 0.05 && e.x >= w.minX && e.x <= w.maxX && e.z >= w.minZ && e.z <= w.maxZ
+        );
+        if (inFlood || Math.hypot(e.x - inter.x, e.z - inter.z) < 22) {
+          const r = applyDamageToEnemy(e, 145, this.simTime, { x: inter.x, y: inter.y, z: inter.z }, 4.5);
+          this.spawnBurst(e.x, e.y + 1.0, e.z, '#38bdf8', 16, 5.2);
+          shocked++;
+          if (r.killed) {
+            this.kills++;
+            this.score += ENEMY_SPECS[e.type].scoreValue;
+          }
+        }
+      }
+      emitSoundEvent(this.soundBus, inter.x, inter.y, inter.z, 32, 1.3, 'hazard', this.simTime, 'emp', 1.4);
+      this.pushNotice(shocked > 0 ? `Electrical surge shocked ${shocked} hostile${shocked === 1 ? '' : 's'}!` : 'Coolant grid surged!', 3.2);
+    } else if (inter.kind === 'laser_switch') {
+      this.lasersDisabled = true;
+      for (const lg of this.level.laserGates) {
+        if (lg.switchId === inter.id) lg.active = false;
+      }
+      for (const lm of this.builtLevel.laserMeshes) {
+        lm.group.visible = false;
+      }
+      this.pushNotice('Laser security grid disabled', 2.8);
+    } else if (inter.kind === 'intel_log' && inter.intelId) {
+      if (!this.intelUnlockedThisRun.includes(inter.intelId)) {
+        this.intelUnlockedThisRun.push(inter.intelId);
+      }
+      this.pushNotice(`Intel decrypted: ${inter.label}`, 2.8);
+    } else if (inter.kind === 'choice_purge' || inter.kind === 'choice_contain') {
+      this.choirChoice = inter.kind === 'choice_purge' ? 'purge' : 'contain';
+      // Disable the opposite choice terminal
+      for (const other of this.interactables) {
+        if (other.kind === 'choice_purge' || other.kind === 'choice_contain') {
+          other.completed = true;
+        }
+      }
+      this.audio.playBossPhase();
+      this.pushNotice(`CHOIR directive locked: ${this.choirChoice.toUpperCase()} — Board lift!`, 4.0);
     }
   }
 
@@ -820,7 +1101,13 @@ export class EchoVaultEngine {
           emitSoundEvent(this.soundBus, e.x, e.y, e.z, 25, 0.9, 'door', this.simTime);
         }
       }
-      this.pushNotice('Signal Core 03 recovered — Final Wave inbound!', 4.0);
+      const hasBoss = this.enemies.some((e) => ENEMY_SPECS[e.type].isBoss && e.active && e.state !== 'destroyed');
+      this.pushNotice(
+        hasBoss
+          ? `${c.spec.label} recovered — Boss engaging!`
+          : `${c.spec.label} recovered — Final Wave inbound!`,
+        4.0
+      );
       this.trauma = Math.min(1, this.trauma + 0.45);
     } else {
       this.pushNotice(`Recovered ${c.spec.label}`, 3.0);
@@ -859,7 +1146,8 @@ export class EchoVaultEngine {
   }
 
   private fireActiveWeapon() {
-    const spec = WEAPON_SPECS[this.activeWeapon];
+    const baseSpec = WEAPON_SPECS[this.activeWeapon];
+    const eff = this.getEffectiveWeapon(this.activeWeapon);
     if (this.reloading || this.weaponSwitchTimer > 0 || this.fireCooldown > 0) return;
     if (this.weaponAmmo[this.activeWeapon] <= 0) {
       this.triggerReload();
@@ -867,33 +1155,33 @@ export class EchoVaultEngine {
     }
 
     this.weaponAmmo[this.activeWeapon]--;
-    this.fireCooldown = spec.fireInterval;
+    this.fireCooldown = eff.fireInterval;
     this.shotsFired++;
-    this.muzzleFlashTimer = 0.05;
-    this.recoilKickZ = Math.min(0.11, this.recoilKickZ + spec.recoilKickZ);
-    this.recoilPitchOffset = Math.min(0.09, this.recoilPitchOffset + spec.recoilPitch);
-    this.yaw += (Math.random() - 0.5) * spec.recoilYaw;
-    this.trauma = Math.min(1, this.trauma + (this.activeWeapon === 'arc9' ? 0.14 : 0.09));
-    this.noiseLevel = 1.0;
+    this.muzzleFlashTimer = eff.suppressed ? 0.025 : 0.05;
+    this.recoilKickZ = Math.min(0.12, this.recoilKickZ + eff.recoilKickZ);
+    this.recoilPitchOffset = Math.min(0.1, this.recoilPitchOffset + eff.recoilPitch);
+    this.yaw += (Math.random() - 0.5) * eff.recoilYaw;
+    this.trauma = Math.min(1, this.trauma + (this.activeWeapon === 'morrow12' || this.activeWeapon === 'bastion' ? 0.18 : 0.09));
+    this.noiseLevel = eff.suppressed ? 0.45 : 1.0;
 
     emitSoundEvent(
       this.soundBus,
       this.px,
       this.py + 1.2,
       this.pz,
-      spec.soundRadius,
-      spec.soundIntensity,
+      eff.soundRadius,
+      eff.soundIntensity,
       'player_fire',
-      this.simTime
+      this.simTime,
+      eff.empDuration > 0 ? 'emp' : 'high',
+      0.55
     );
-    this.audio.playShoot(this.activeWeapon);
+    this.audio.playShoot(this.activeWeapon, eff.suppressed);
 
-    // Ray origin from camera eye
     const eyeY = this.py + this.eyeOffsetY;
     const camPos = { x: this.px, y: eyeY, z: this.pz };
-    _dir.set(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
+    const baseDir = _dir.set(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize().clone();
 
-    // Modest aim assist when firing (pulls slightly toward closest enemy inside narrow reticle cone)
     if (this.settings.aimAssist > 0) {
       let bestAngle = 0.065 * (0.5 + this.settings.aimAssist * 0.7);
       let assistTarget: THREE.Vector3 | null = null;
@@ -902,103 +1190,167 @@ export class EchoVaultEngine {
         const cfg = ENEMY_SPECS[e.type];
         _vA.set(e.x - this.px, e.y + cfg.height * 0.58 - eyeY, e.z - this.pz);
         const dist = _vA.length();
-        if (dist < 1.2 || dist > spec.range) continue;
+        if (dist < 1.2 || dist > eff.range) continue;
         _vA.divideScalar(dist);
-        const angle = Math.acos(clamp(_vA.dot(_dir), -1, 1));
+        const angle = Math.acos(clamp(_vA.dot(baseDir), -1, 1));
         if (angle < bestAngle) {
           bestAngle = angle;
           assistTarget = _vA.clone();
         }
       }
       if (assistTarget) {
-        _dir.lerp(assistTarget, 0.35 * this.settings.aimAssist).normalize();
+        baseDir.lerp(assistTarget, 0.35 * this.settings.aimAssist).normalize();
       }
     }
 
-    // Apply spread
     const speedNorm = Math.hypot(this.touchMoveX, this.touchMoveY) > 0.1 || this.isMoveKeyHeld() ? 1 : 0;
-    const spread = (this.ads ? spec.adsSpread : spec.baseSpread) + speedNorm * spec.moveSpreadBonus;
-    _dir.x += (Math.random() - 0.5) * spread * 2;
-    _dir.y += (Math.random() - 0.5) * spread * 2;
-    _dir.z += (Math.random() - 0.5) * spread * 2;
-    _dir.normalize();
-
-    // World wall hitscan check
-    const wallHit = raycastWorld(camPos, { x: _dir.x, y: _dir.y, z: _dir.z }, this.level.colliders, spec.range);
-    let maxDist = wallHit ? wallHit.t : spec.range;
-
-    // Enemy hitscan check
-    let hitEnemy: EnemyActor | null = null;
-    let hitEnemyT = maxDist;
-    for (const e of this.enemies) {
-      if (!e.active || e.state === 'destroyed') continue;
-      const cfg = ENEMY_SPECS[e.type];
-      const t = rayIntersectsCylinder(
-        camPos.x,
-        camPos.y,
-        camPos.z,
-        _dir.x,
-        _dir.y,
-        _dir.z,
-        e.x,
-        e.y,
-        e.z,
-        cfg.radius * 1.15,
-        cfg.height,
-        hitEnemyT
-      );
-      if (t !== null && t < hitEnemyT) {
-        hitEnemyT = t;
-        hitEnemy = e;
-      }
-    }
-
-    // Compute world muzzle position for crisp tracer line
+    const spread = (this.ads ? eff.adsSpread : eff.baseSpread) + speedNorm * eff.moveSpreadBonus;
     const rig = this.weaponRigs[this.activeWeapon];
     rig.muzzleFlash.getWorldPosition(_vA);
 
-    if (hitEnemy) {
-      this.shotsHit++;
-      const hx = camPos.x + _dir.x * hitEnemyT;
-      const hy = camPos.y + _dir.y * hitEnemyT;
-      const hz = camPos.z + _dir.z * hitEnemyT;
-      const evalHit = evaluateEnemyHit(hitEnemy, _dir.x, _dir.z, hy, spec.damage, spec.weakPointMultiplier);
-      const dmgRes = applyDamageToEnemy(hitEnemy, evalHit.damage, this.simTime, camPos);
+    let anyEnemyHit = false;
+    for (let pellet = 0; pellet < eff.pellets; pellet++) {
+      const pDir = baseDir.clone();
+      pDir.x += (Math.random() - 0.5) * spread * 2;
+      pDir.y += (Math.random() - 0.5) * spread * 2;
+      pDir.z += (Math.random() - 0.5) * spread * 2;
+      pDir.normalize();
 
-      if (evalHit.kind === 'shield') {
-        hitEnemy.shieldFlashTimer = 0.14;
-        this.spawnBurst(hx, hy, hz, '#67e8f9', 8, 3.8);
-      } else if (evalHit.kind === 'crit') {
-        this.spawnBurst(hx, hy, hz, '#f59e0b', 12, 4.6);
-      } else {
-        this.spawnBurst(hx, hy, hz, '#22d3ee', 7, 3.4);
+      const wallHit = raycastWorld(camPos, { x: pDir.x, y: pDir.y, z: pDir.z }, this.level.colliders, eff.range);
+      const maxDist = wallHit ? wallHit.t : eff.range;
+
+      // Check hologram decoy hit
+      let hitHolo = false;
+      for (const h of this.builtLevel.hologramMeshes) {
+        if (!h.group.visible) continue;
+        const ht = rayIntersectsCylinder(
+          camPos.x,
+          camPos.y,
+          camPos.z,
+          pDir.x,
+          pDir.y,
+          pDir.z,
+          h.group.position.x,
+          h.group.position.y,
+          h.group.position.z,
+          0.55,
+          1.9,
+          maxDist
+        );
+        if (ht !== null) {
+          h.group.visible = false;
+          this.hologramsRevealed.add(h.id);
+          this.spawnBurst(h.group.position.x, 1.2, h.group.position.z, '#a78bfa', 10, 3.6);
+          this.pushNotice('Hologram decoy disrupted!', 1.8);
+          hitHolo = true;
+          break;
+        }
+      }
+      if (hitHolo) continue;
+
+      let hitEnemy: EnemyActor | null = null;
+      let hitEnemyT = maxDist;
+      for (const e of this.enemies) {
+        if (!e.active || e.state === 'destroyed') continue;
+        const cfg = ENEMY_SPECS[e.type];
+        const t = rayIntersectsCylinder(
+          camPos.x,
+          camPos.y,
+          camPos.z,
+          pDir.x,
+          pDir.y,
+          pDir.z,
+          e.x,
+          e.y,
+          e.z,
+          cfg.radius * 1.15,
+          cfg.height,
+          hitEnemyT
+        );
+        if (t !== null && t < hitEnemyT) {
+          hitEnemyT = t;
+          hitEnemy = e;
+        }
       }
 
-      if (dmgRes.killed) {
-        this.kills++;
-        this.score += ENEMY_SPECS[hitEnemy.type].scoreValue;
-        this.hitstopTimer = 0.045;
-        this.trauma = Math.min(1, this.trauma + 0.25);
-        this.spawnBurst(hitEnemy.x, hitEnemy.y + 1.0, hitEnemy.z, '#f59e0b', 20, 6.2);
-        this.spawnBurst(hitEnemy.x, hitEnemy.y + 1.1, hitEnemy.z, '#22d3ee', 12, 5.0);
-        this.hitmarkerKind = 'kill';
-        this.audio.playHit('kill');
-        this.pushNotice(`${ENEMY_SPECS[hitEnemy.type].name} neutralized +${ENEMY_SPECS[hitEnemy.type].scoreValue}`, 2.0);
+      if (hitEnemy) {
+        anyEnemyHit = true;
+        const hx = camPos.x + pDir.x * hitEnemyT;
+        const hy = camPos.y + pDir.y * hitEnemyT;
+        const hz = camPos.z + pDir.z * hitEnemyT;
+        const evalHit = evaluateEnemyHit(
+          hitEnemy,
+          pDir.x,
+          pDir.z,
+          hy,
+          eff.damage,
+          eff.weakPointMultiplier,
+          eff.armorPiercing,
+          eff.empDuration
+        );
+        const dmgRes = applyDamageToEnemy(hitEnemy, evalHit.damage, this.simTime, camPos, eff.empDuration);
+
+        if (dmgRes.phaseChanged) {
+          this.audio.playBossPhase();
+          this.pushNotice(`${ENEMY_SPECS[hitEnemy.type].name} — PHASE ${hitEnemy.bossPhase}!`, 2.8);
+        }
+
+        // Bastion Arc Launcher chains shock across flooded water!
+        if (eff.empDuration > 0) {
+          const hitInWater = this.level.waterVolumes.some(
+            (w) => w.depth > 0.05 && hitEnemy!.x >= w.minX && hitEnemy!.x <= w.maxX && hitEnemy!.z >= w.minZ && hitEnemy!.z <= w.maxZ
+          );
+          if (hitInWater) {
+            this.audio.playElectricShock();
+            for (const other of this.enemies) {
+              if (other === hitEnemy || !other.active || other.state === 'destroyed') continue;
+              if (Math.hypot(other.x - hitEnemy.x, other.z - hitEnemy.z) < 12) {
+                applyDamageToEnemy(other, 32, this.simTime, camPos, 2.5);
+                this.spawnBurst(other.x, other.y + 1.0, other.z, '#38bdf8', 8, 3.8);
+              }
+            }
+          }
+        }
+
+        if (evalHit.kind === 'shield') {
+          hitEnemy.shieldFlashTimer = 0.14;
+          this.spawnBurst(hx, hy, hz, '#67e8f9', 6, 3.6);
+        } else if (evalHit.kind === 'emp') {
+          this.spawnBurst(hx, hy, hz, '#38bdf8', 12, 4.8);
+        } else if (evalHit.kind === 'crit') {
+          this.spawnBurst(hx, hy, hz, '#f59e0b', 10, 4.4);
+        } else {
+          this.spawnBurst(hx, hy, hz, '#22d3ee', 5, 3.2);
+        }
+
+        this.hitmarkerRegion = evalHit.region;
+        if (dmgRes.killed) {
+          this.kills++;
+          this.score += ENEMY_SPECS[hitEnemy.type].scoreValue;
+          this.hitstopTimer = 0.045;
+          this.trauma = Math.min(1, this.trauma + 0.25);
+          this.spawnBurst(hitEnemy.x, hitEnemy.y + 1.0, hitEnemy.z, '#f59e0b', 18, 6.0);
+          this.hitmarkerKind = 'kill';
+          this.audio.playHit('kill');
+          this.pushNotice(`${ENEMY_SPECS[hitEnemy.type].name} neutralized +${ENEMY_SPECS[hitEnemy.type].scoreValue}`, 2.0);
+        } else {
+          this.hitmarkerKind = evalHit.kind;
+          this.audio.playHit(evalHit.kind);
+        }
+        this.hitmarkerSeq++;
+        _vB.set(hx, hy, hz);
+        this.spawnTracer(_vA, _vB, evalHit.kind === 'shield' ? '#67e8f9' : baseSpec.muzzleColor);
+      } else if (wallHit) {
+        _vB.set(wallHit.point.x, wallHit.point.y, wallHit.point.z);
+        this.spawnBurst(wallHit.point.x, wallHit.point.y, wallHit.point.z, '#d9ecff', 4, 2.6);
+        this.spawnTracer(_vA, _vB, baseSpec.muzzleColor);
       } else {
-        this.hitmarkerKind = evalHit.kind;
-        this.audio.playHit(evalHit.kind);
+        _vB.set(camPos.x + pDir.x * maxDist, camPos.y + pDir.y * maxDist, camPos.z + pDir.z * maxDist);
+        this.spawnTracer(_vA, _vB, baseSpec.muzzleColor);
       }
-      this.hitmarkerSeq++;
-      _vB.set(hx, hy, hz);
-      this.spawnTracer(_vA, _vB, evalHit.kind === 'shield' ? '#67e8f9' : spec.muzzleColor);
-    } else if (wallHit) {
-      _vB.set(wallHit.point.x, wallHit.point.y, wallHit.point.z);
-      this.spawnBurst(wallHit.point.x, wallHit.point.y, wallHit.point.z, '#d9ecff', 5, 2.8);
-      this.spawnTracer(_vA, _vB, spec.muzzleColor);
-    } else {
-      _vB.set(camPos.x + _dir.x * maxDist, camPos.y + _dir.y * maxDist, camPos.z + _dir.z * maxDist);
-      this.spawnTracer(_vA, _vB, spec.muzzleColor);
     }
+
+    if (anyEnemyHit) this.shotsHit++;
 
     if (this.weaponAmmo[this.activeWeapon] === 0 && this.weaponReserve[this.activeWeapon] > 0) {
       this.triggerReload();
@@ -1019,7 +1371,10 @@ export class EchoVaultEngine {
   }
 
   private finishMission(won: boolean) {
-    if (this.phase === 'victory' || this.phase === 'defeat') return;
+    if (this.phase === 'victory' || this.phase === 'defeat' || this.phase === 'campaign_complete') return;
+    const diff = DIFFICULTY_MAP[this.profile.difficulty];
+    const optionalDone = this.interactables.filter((i) => i.optional && i.completed).length;
+
     const calc = calculateFinalScore({
       won,
       timeSeconds: this.elapsedSeconds,
@@ -1029,7 +1384,21 @@ export class EchoVaultEngine {
       kills: this.kills,
       damageTaken: this.damageTaken,
       killScore: this.score,
+      optionalDone,
+      difficultyScoreMult: diff.scoreMult,
     });
+    const rewards = calculateMissionRewards({
+      operationId: this.operationId,
+      won,
+      difficulty: this.profile.difficulty,
+      kills: this.kills,
+      optionalDone,
+      intelCount: this.intelUnlockedThisRun.length,
+      resourceMult: diff.resourceMult,
+    });
+    const totalSalvage = rewards.salvageEarned + this.bonusSalvage;
+    const totalCredits = rewards.creditsEarned + this.bonusCredits;
+
     const record: BestScoreRecord = {
       score: calc.score,
       timeSeconds: Math.round(this.elapsedSeconds),
@@ -1038,11 +1407,14 @@ export class EchoVaultEngine {
       cores: this.coresCollected.size,
       kills: this.kills,
     };
-    const isNewBest = won ? saveBestScore(record) : false;
-    if (isNewBest) this.callbacks.onBestScoreUpdate(record);
+    const isNewBestLegacy = won ? saveBestScore(record) : false;
+    if (isNewBestLegacy) this.callbacks.onBestScoreUpdate(record);
 
-    this.outcome = {
+    const baseOutcome: NonNullable<HudSnapshot['outcome']> = {
       won,
+      operationId: this.operationId,
+      operationName: OPERATION_MAP[this.operationId].name,
+      difficulty: this.profile.difficulty,
       score: calc.score,
       timeSeconds: this.elapsedSeconds,
       accuracy: calc.accuracy,
@@ -1050,9 +1422,26 @@ export class EchoVaultEngine {
       kills: this.kills,
       damageTaken: Math.round(this.damageTaken),
       rank: calc.rank,
-      isNewBest,
+      isNewBest: isNewBestLegacy,
+      salvageEarned: totalSalvage,
+      creditsEarned: totalCredits,
+      xpEarned: rewards.xpEarned,
+      leveledUp: false,
+      intelUnlocked: [...this.intelUnlockedThisRun],
+      optionalDone,
+      nextOpId: OPERATION_MAP[this.operationId].nextOpId,
+      choirChoice: this.choirChoice,
     };
-    this.phase = won ? 'victory' : 'defeat';
+
+    if (this.callbacks.onMissionOutcome) {
+      const res = this.callbacks.onMissionOutcome(baseOutcome);
+      baseOutcome.leveledUp = res.leveledUp;
+      baseOutcome.isNewBest = res.isNewBest || isNewBestLegacy;
+      baseOutcome.nextOpId = res.nextOpId;
+    }
+
+    this.outcome = baseOutcome;
+    this.phase = won && this.operationId === 'op4' ? 'campaign_complete' : won ? 'victory' : 'defeat';
     this.audio.playOutcome(won);
     this.audio.setAmbientPaused(true);
     this.exitPointerLock();
@@ -1064,7 +1453,7 @@ export class EchoVaultEngine {
     const dt = Math.min(rawDt, 0.05);
     this.simTime += dt;
 
-    // Ambient rotating reactor rings & dust always run gently
+    // Animated landmark rings & water surface ripple
     this.builtLevel.reactorRings[0].rotation.x += dt * 0.45;
     this.builtLevel.reactorRings[0].rotation.y += dt * 0.25;
     this.builtLevel.reactorRings[1].rotation.y -= dt * 0.35;
@@ -1072,7 +1461,12 @@ export class EchoVaultEngine {
     this.builtLevel.reactorRings[2].rotation.x -= dt * 0.22;
     this.builtLevel.dustPoints.rotation.y += dt * 0.015;
 
-    // Rotating Signal Cores
+    if (!this.waterDrained) {
+      for (const w of this.builtLevel.waterMeshes) {
+        w.mesh.position.y = w.baseY + Math.sin(this.simTime * 1.8) * 0.02;
+      }
+    }
+
     for (const c of this.cores) {
       if (c.collected) continue;
       c.coreVisual.position.y = 1.65 + Math.sin(this.simTime * 2.4 + c.spec.index) * 0.12;
@@ -1086,9 +1480,8 @@ export class EchoVaultEngine {
       p.mesh.rotation.y += dt * 1.1;
     }
 
-    if (this.phase === 'title') {
+    if (this.phase === 'title' || this.phase === 'hub') {
       this.titleTourTime += dt;
-      // Smooth monumental flyover down Zone A Intake Atrium toward Core 01
       const swayX = Math.sin(this.titleTourTime * 0.24) * 5.2;
       const tourZ = -4.2 - (Math.sin(this.titleTourTime * 0.16) * 0.5 + 0.5) * 14.0;
       const tourY = 3.2 + Math.sin(this.titleTourTime * 0.31) * 0.45;
@@ -1097,13 +1490,11 @@ export class EchoVaultEngine {
       return;
     }
 
-    if (this.phase !== 'playing') {
-      return;
-    }
+    if (this.phase !== 'playing') return;
 
-    // Visual decay continues during hitstop
     this.trauma = Math.max(0, this.trauma - dt * 1.8);
     this.damageFlash = Math.max(0, this.damageFlash - dt * 2.4);
+    this.screamerDisrupt = Math.max(0, this.screamerDisrupt - dt * 0.38);
     if (this.damageDirTimer > 0) {
       this.damageDirTimer -= dt;
       if (this.damageDirTimer <= 0) this.damageDirAngle = null;
@@ -1122,19 +1513,20 @@ export class EchoVaultEngine {
 
     this.elapsedSeconds += dt;
 
-    // Timers
     if (this.fireCooldown > 0) this.fireCooldown -= dt;
     if (this.scannerCooldown > 0) this.scannerCooldown = Math.max(0, this.scannerCooldown - dt);
     if (this.scannerActiveTimer > 0) this.scannerActiveTimer = Math.max(0, this.scannerActiveTimer - dt);
-    if (this.decoyCooldown > 0) this.decoyCooldown = Math.max(0, this.decoyCooldown - dt);
+    if (this.jammerActiveTimer > 0) this.jammerActiveTimer = Math.max(0, this.jammerActiveTimer - dt);
+    for (const gs of this.gadgetSlots) {
+      if (gs.cooldown > 0) gs.cooldown = Math.max(0, gs.cooldown - dt);
+    }
     this.noiseLevel = Math.max(0, this.noiseLevel - dt * 1.6);
 
-    // Reload completion
+    const effWeapon = this.getEffectiveWeapon(this.activeWeapon);
     if (this.reloading) {
       this.reloadTimer -= dt;
       if (this.reloadTimer <= 0) {
-        const spec = WEAPON_SPECS[this.activeWeapon];
-        const needed = spec.magSize - this.weaponAmmo[this.activeWeapon];
+        const needed = effWeapon.magSize - this.weaponAmmo[this.activeWeapon];
         const take = Math.min(needed, this.weaponReserve[this.activeWeapon]);
         this.weaponAmmo[this.activeWeapon] += take;
         this.weaponReserve[this.activeWeapon] -= take;
@@ -1142,7 +1534,6 @@ export class EchoVaultEngine {
       }
     }
 
-    // Weapon switch transition
     if (this.weaponSwitchTimer > 0) {
       this.weaponSwitchTimer -= dt;
       if (this.targetSwitchWeapon && this.weaponSwitchTimer <= 0.14) {
@@ -1153,19 +1544,26 @@ export class EchoVaultEngine {
       }
     }
 
-    // Scanner expanding wave animation
+    const pStats = computePlayerStats(this.profile.skills);
     if (this.scannerWaveActive) {
       this.scannerWaveRadius += dt * 42;
       this.scannerWaveMesh.scale.set(this.scannerWaveRadius, this.scannerWaveRadius, 1);
-      const t = this.scannerWaveRadius / PLAYER_CONSTANTS.scannerRadius;
+      const t = this.scannerWaveRadius / pStats.scannerRadius;
       this.scannerWaveMat.opacity = Math.max(0, (1 - t) * 0.72);
-      if (this.scannerWaveRadius >= PLAYER_CONSTANTS.scannerRadius) {
+      if (this.scannerWaveRadius >= pStats.scannerRadius) {
         this.scannerWaveActive = false;
         this.scannerWaveMesh.visible = false;
       }
     }
 
-    // Player movement intent (keyboard + virtual joystick)
+    // Water depth detection
+    this.inWater =
+      !this.waterDrained &&
+      this.py < 0.35 &&
+      this.level.waterVolumes.some(
+        (w) => w.depth > 0.05 && this.px >= w.minX && this.px <= w.maxX && this.pz >= w.minZ && this.pz <= w.maxZ
+      );
+
     let moveRight = this.touchMoveX;
     let moveFwd = -this.touchMoveY;
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) moveRight += 1;
@@ -1178,12 +1576,21 @@ export class EchoVaultEngine {
       moveFwd /= moveMag;
     }
 
-    const sprinting = (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.touchSprint) && moveFwd > 0.25 && !this.crouching && !this.ads;
-    const speed = this.crouching
+    const sprinting =
+      (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.touchSprint) &&
+      moveFwd > 0.25 &&
+      !this.crouching &&
+      !this.ads;
+    const baseSpeed = this.crouching
       ? PLAYER_CONSTANTS.crouchSpeed
       : sprinting
         ? PLAYER_CONSTANTS.sprintSpeed
         : PLAYER_CONSTANTS.walkSpeed;
+    const speed =
+      baseSpeed *
+      pStats.speedMult *
+      effWeapon.moveSpeedMult *
+      (this.inWater ? pStats.waterDragMult : 1.0);
 
     if (this.vaulting) {
       this.vaultTimer += dt;
@@ -1206,7 +1613,6 @@ export class EchoVaultEngine {
       const vx = (fwdX * moveFwd + rightX * moveRight) * speed;
       const vz = (fwdZ * moveFwd + rightZ * moveRight) * speed;
 
-      // Coyote & jump buffering
       if (this.grounded) this.coyoteTimer = PLAYER_CONSTANTS.coyoteTime;
       else this.coyoteTimer = Math.max(0, this.coyoteTimer - dt);
       if (this.jumpBufferTimer > 0) this.jumpBufferTimer = Math.max(0, this.jumpBufferTimer - dt);
@@ -1247,17 +1653,18 @@ export class EchoVaultEngine {
         const stepThreshold = sprinting ? 2.1 : this.crouching ? 1.8 : 2.3;
         if (this.footstepDist >= stepThreshold) {
           this.footstepDist = 0;
-          this.audio.playFootstep(sprinting);
+          this.audio.playFootstep(sprinting, this.inWater);
           if (!this.crouching) {
-            this.noiseLevel = Math.max(this.noiseLevel, sprinting ? 0.7 : 0.28);
+            const baseNoise = this.inWater ? (sprinting ? 24 : 13) : sprinting ? 18 : 8;
+            this.noiseLevel = Math.max(this.noiseLevel, this.inWater ? 0.85 : sprinting ? 0.7 : 0.28);
             emitSoundEvent(
               this.soundBus,
               this.px,
               this.py,
               this.pz,
-              sprinting ? 18 : 8,
-              sprinting ? 0.7 : 0.32,
-              sprinting ? 'player_sprint' : 'player_step',
+              baseNoise * pStats.noiseMult,
+              this.inWater ? 0.85 : sprinting ? 0.7 : 0.32,
+              this.inWater ? 'player_splash' : sprinting ? 'player_sprint' : 'player_step',
               this.simTime
             );
           }
@@ -1265,11 +1672,24 @@ export class EchoVaultEngine {
       }
     }
 
+    // Laser gate breach check
+    for (const lg of this.level.laserGates) {
+      if (!lg.active) continue;
+      if (this.px >= lg.x1 && this.px <= lg.x2 && Math.abs(this.pz - lg.z) < 0.75) {
+        if (!this.alarmTriggered) {
+          this.alarmTriggered = true;
+          this.audio.playElectricShock();
+          emitSoundEvent(this.soundBus, this.px, this.py, this.pz, 45, 1.4, 'alarm', this.simTime, 'high', 2.0);
+          this.pushNotice('LASER BREACH! Security alarm triggered!', 3.2);
+          this.applyPlayerDamage(12, { x: this.px, y: this.py + 1, z: lg.z });
+        }
+      }
+    }
+
     // Firing input
     const wantFire = this.mouseDown || this.touchFire;
-    const wSpec = WEAPON_SPECS[this.activeWeapon];
     if (wantFire) {
-      if (wSpec.automatic || !this.triggerPulledThisPress) {
+      if (effWeapon.automatic || !this.triggerPulledThisPress) {
         this.fireActiveWeapon();
         this.triggerPulledThisPress = true;
       }
@@ -1277,10 +1697,9 @@ export class EchoVaultEngine {
       this.triggerPulledThisPress = false;
     }
 
-    // Check Signal Core & Pickup proximity
+    // Core & Pickup proximity
     for (const c of this.cores) {
-      if (c.collected) continue;
-      if (Math.hypot(c.spec.x - this.px, c.spec.z - this.pz) < 2.25) {
+      if (!c.collected && Math.hypot(c.spec.x - this.px, c.spec.z - this.pz) < 2.25) {
         this.collectCore(c);
       }
     }
@@ -1289,18 +1708,29 @@ export class EchoVaultEngine {
       if (Math.hypot(p.spec.x - this.px, p.spec.z - this.pz) < 1.85) {
         let taken = false;
         if (p.spec.kind === 'ammo') {
-          this.weaponReserve.kestrel = Math.min(WEAPON_SPECS.kestrel.maxReserve, this.weaponReserve.kestrel + p.spec.amount);
-          this.weaponReserve.arc9 = Math.min(WEAPON_SPECS.arc9.maxReserve, this.weaponReserve.arc9 + Math.round(p.spec.amount * 0.6));
-          this.pushNotice(`+${p.spec.amount} pulse ammo`, 1.8);
+          for (const w of WEAPON_LIST) {
+            const effW = this.getEffectiveWeapon(w);
+            this.weaponReserve[w] = Math.min(effW.maxReserve, this.weaponReserve[w] + Math.round(p.spec.amount * (w === 'bastion' || w === 'morrow12' ? 0.25 : 1)));
+          }
+          this.pushNotice(`+${p.spec.amount} ammunition`, 1.8);
           taken = true;
-        } else if (p.spec.kind === 'health' && this.hp < PLAYER_CONSTANTS.maxHp) {
-          this.hp = Math.min(PLAYER_CONSTANTS.maxHp, this.hp + p.spec.amount);
-          this.pushNotice(`+${p.spec.amount} hull integrity`, 1.8);
+        } else if (p.spec.kind === 'health' && this.hp < this.maxHp) {
+          const heal = Math.round(p.spec.amount * pStats.pickupMult);
+          this.hp = Math.min(this.maxHp, this.hp + heal);
+          this.pushNotice(`+${heal} hull integrity`, 1.8);
           taken = true;
-        } else if (p.spec.kind === 'decoy' && this.decoyCount < PLAYER_CONSTANTS.maxDecoys) {
-          this.decoyCount = Math.min(PLAYER_CONSTANTS.maxDecoys, this.decoyCount + p.spec.amount);
-          this.pushNotice(`+${p.spec.amount} Acoustic Decoy`, 1.8);
+        } else if (p.spec.kind === 'armor' && this.armor < this.maxArmor) {
+          const gain = Math.round(p.spec.amount * pStats.pickupMult);
+          this.armor = Math.min(this.maxArmor, this.armor + gain);
+          this.pushNotice(`+${gain} ballistic armor`, 1.8);
           taken = true;
+        } else if (p.spec.kind === 'decoy') {
+          const dSlot = this.gadgetSlots.find((gs) => gs.charges < gs.maxCharges);
+          if (dSlot) {
+            dSlot.charges = Math.min(dSlot.maxCharges, dSlot.charges + p.spec.amount);
+            this.pushNotice(`+${p.spec.amount} ${GADGET_MAP[dSlot.id].name}`, 1.8);
+            taken = true;
+          }
         }
         if (taken) {
           p.collected = true;
@@ -1310,50 +1740,93 @@ export class EchoVaultEngine {
       }
     }
 
-    // Update Acoustic Decoys
-    for (let i = this.decoys.length - 1; i >= 0; i--) {
-      const d = this.decoys[i];
-      d.life -= dt;
-      if (!d.landed) {
-        const move = moveActorWithCollisions(d.x, d.y, d.z, d.vx, d.vy, d.vz, 0.16, 0.16, dt, 18, 0.1, this.level.colliders);
-        d.x = move.x;
-        d.y = move.y;
-        d.z = move.z;
-        d.vy = move.vy;
+    // Update deployed gadgets
+    for (let i = this.deployedGadgets.length - 1; i >= 0; i--) {
+      const g = this.deployedGadgets[i];
+      const spec = GADGET_MAP[g.kind];
+      g.life -= dt;
+      if (!g.landed) {
+        const move = moveActorWithCollisions(g.x, g.y, g.z, g.vx, g.vy, g.vz, 0.16, 0.16, dt, 18, 0.1, this.level.colliders);
+        g.x = move.x;
+        g.y = move.y;
+        g.z = move.z;
+        g.vy = move.vy;
         if (move.hitWall) {
-          d.vx *= -0.35;
-          d.vz *= -0.35;
+          g.vx *= -0.35;
+          g.vz *= -0.35;
         }
         if (move.grounded) {
-          d.landed = true;
-          d.vx = 0;
-          d.vy = 0;
-          d.vz = 0;
+          g.landed = true;
+          g.vx = 0;
+          g.vy = 0;
+          g.vz = 0;
         }
       }
-      d.pulseTimer -= dt;
-      if (d.pulseTimer <= 0) {
-        d.pulseTimer = 1.35;
-        emitSoundEvent(this.soundBus, d.x, d.y, d.z, PLAYER_CONSTANTS.decoyRadius, 1.15, 'decoy', this.simTime);
-        this.spawnBurst(d.x, d.y + 0.15, d.z, '#22d3ee', 6, 2.2);
+      g.pulseTimer -= dt;
+
+      if (g.kind === 'decoy' && g.pulseTimer <= 0) {
+        g.pulseTimer = 1.35;
+        emitSoundEvent(this.soundBus, g.x, g.y, g.z, spec.radius, 1.15, 'decoy', this.simTime);
+        this.spawnBurst(g.x, g.y + 0.15, g.z, '#22d3ee', 6, 2.2);
         this.audio.playDecoyPing();
+      } else if (g.kind === 'emp_mine' && g.landed && !g.triggered) {
+        const enemyNear = this.enemies.some(
+          (e) => e.active && e.state !== 'destroyed' && Math.hypot(e.x - g.x, e.z - g.z) < spec.radius * 0.72
+        );
+        if (enemyNear || g.life < 0.2) {
+          g.triggered = true;
+          g.life = 0;
+          this.audio.playElectricShock();
+          this.spawnBurst(g.x, g.y + 0.4, g.z, '#38bdf8', 24, 5.8);
+          for (const e of this.enemies) {
+            if (!e.active || e.state === 'destroyed') continue;
+            if (Math.hypot(e.x - g.x, e.z - g.z) <= spec.radius) {
+              applyDamageToEnemy(e, 65, this.simTime, { x: g.x, y: g.y, z: g.z }, spec.duration);
+            }
+          }
+          emitSoundEvent(this.soundBus, g.x, g.y, g.z, 24, 1.0, 'emp_mine', this.simTime, 'emp', 1.2);
+        }
+      } else if (g.kind === 'resonance_charge' && g.life <= 0 && !g.triggered) {
+        g.triggered = true;
+        this.audio.playElectricShock();
+        this.trauma = Math.min(1, this.trauma + 0.35);
+        this.spawnBurst(g.x, g.y + 0.6, g.z, '#fbbf24', 32, 7.2);
+        for (const e of this.enemies) {
+          if (!e.active || e.state === 'destroyed') continue;
+          const d = Math.hypot(e.x - g.x, e.z - g.z);
+          if (d <= spec.radius) {
+            const dmg = Math.round(210 * (1 - d / (spec.radius + 3)));
+            const r = applyDamageToEnemy(e, dmg, this.simTime, { x: g.x, y: g.y, z: g.z }, 1.2);
+            if (r.killed) {
+              this.kills++;
+              this.score += ENEMY_SPECS[e.type].scoreValue;
+            }
+          }
+        }
+        emitSoundEvent(this.soundBus, g.x, g.y, g.z, 38, 1.35, 'resonance_charge', this.simTime, 'low', 1.2);
+      } else if (g.kind === 'jammer' && g.pulseTimer <= 0) {
+        g.pulseTimer = 2.0;
+        this.spawnBurst(g.x, g.y + 0.25, g.z, '#a78bfa', 5, 2.0);
       }
-      const mesh = this.decoyMeshes.get(d.id);
+
+      const mesh = this.gadgetMeshes.get(g.id);
       if (mesh) {
-        mesh.position.set(d.x, d.y + 0.05, d.z);
+        mesh.position.set(g.x, g.y + 0.05, g.z);
         mesh.rotation.y += dt * 3.5;
       }
-      if (d.life <= 0) {
+      if (g.life <= 0) {
         if (mesh) {
           this.scene.remove(mesh);
-          this.decoyMeshes.delete(d.id);
+          this.disposeObjectGeometries(mesh);
+          this.gadgetMeshes.delete(g.id);
         }
-        this.decoys.splice(i, 1);
+        this.deployedGadgets.splice(i, 1);
       }
     }
 
     // Step enemy AI
-    const attacks = stepEnemies(
+    const diff = DIFFICULTY_MAP[this.profile.difficulty];
+    const stepRes = stepEnemies(
       this.enemies,
       { x: this.px, y: this.py, z: this.pz },
       this.crouching,
@@ -1362,29 +1835,50 @@ export class EchoVaultEngine {
       this.soundBus,
       this.simTime,
       dt,
-      3
+      {
+        difficulty: diff,
+        waterVolumes: this.level.waterVolumes,
+        jammerActive: this.jammerActiveTimer > 0,
+      }
     );
 
-    for (const atk of attacks) {
-      this.audio.playEnemyShoot(atk.enemyType);
+    if (stepRes.screamerPulse > 0) {
+      this.screamerDisrupt = Math.min(1, Math.max(this.screamerDisrupt, stepRes.screamerPulse));
+      this.audio.playScreamerPulse();
+      this.pushNotice('Acoustic disruption pulse detected!', 2.0);
+    }
+
+    if (stepRes.reinforceTriggered) {
+      let spawned = 0;
+      for (const e of this.enemies) {
+        if (!e.active && e.id.startsWith('e_rf_')) {
+          e.active = true;
+          e.state = 'pursue';
+          e.lastSeenPos = { x: this.px, y: this.py, z: this.pz };
+          e.lastSeenTime = this.simTime;
+          const rig = this.enemyRigs.get(e.id);
+          if (rig) rig.group.visible = true;
+          spawned++;
+        }
+      }
+      if (spawned > 0) this.pushNotice('Reinforcements dispatched! Deploy a Jammer!', 3.2);
+    }
+
+    for (const atk of stepRes.attacks) {
+      const dx = atk.from.x - this.px;
+      const dz = atk.from.z - this.pz;
+      const rightX = Math.cos(this.yaw);
+      const rightZ = -Math.sin(this.yaw);
+      const pan = clamp((dx * rightX + dz * rightZ) / 22, -1, 1);
+      this.audio.playEnemyShoot(atk.enemyType, pan);
       this.spawnTracer(
         _vA.set(atk.from.x, atk.from.y, atk.from.z),
         _vB.set(atk.to.x, atk.to.y, atk.to.z),
-        '#f59e0b'
+        atk.enemyType === 'guardian' ? '#fbbf24' : atk.enemyType === 'warden' ? '#a78bfa' : '#f59e0b'
       );
       if (atk.hitPlayer && this.phase === 'playing') {
-        this.hp = Math.max(0, this.hp - atk.damage);
-        this.damageTaken += atk.damage;
-        this.damageFlash = 0.85;
-        this.trauma = Math.min(1, this.trauma + 0.28);
-        const angleWorld = Math.atan2(atk.from.x - this.px, -(atk.from.z - this.pz));
-        this.damageDirAngle = normalizeAngle(angleWorld + this.yaw);
-        this.damageDirTimer = 0.9;
-        this.audio.playPlayerHurt();
-        if (this.hp <= 0) {
-          this.finishMission(false);
-          return;
-        }
+        this.applyPlayerDamage(atk.damage, atk.from);
+        if (this.hp <= 0) return;
       }
     }
 
@@ -1398,7 +1892,6 @@ export class EchoVaultEngine {
       rig.group.position.set(e.x, e.y, e.z);
       rig.group.rotation.y = e.yaw;
 
-      // Walk gait & KO topple/dissolve transition
       if (e.state === 'destroyed') {
         rig.body.rotation.x = e.destroyTimer * 1.15;
         rig.body.position.y = -e.destroyTimer * 0.45;
@@ -1406,7 +1899,7 @@ export class EchoVaultEngine {
         rig.group.scale.set(s, s, s);
       } else {
         rig.group.scale.set(1, 1, 1);
-        rig.body.rotation.x = e.state === 'stagger' ? -0.22 : 0;
+        rig.body.rotation.x = e.state === 'stagger' || e.state === 'stunned' ? -0.22 : 0;
         const moving = Math.hypot(e.vx, e.vz) > 0.25;
         const swing = moving ? Math.sin(e.bobPhase) * 0.42 : 0;
         rig.leftLeg.rotation.x = swing;
@@ -1414,36 +1907,55 @@ export class EchoVaultEngine {
         rig.body.position.y = moving ? Math.abs(Math.sin(e.bobPhase)) * 0.06 : 0;
       }
 
-      // Windup attack telegraph bright red glow!
-      if (e.windupTimer > 0) {
+      if (ENEMY_SPECS[e.type].isBoss && e.bossPhase > this.lastBossPhase) {
+        this.lastBossPhase = e.bossPhase;
+      }
+
+      if (e.empTimer > 0) {
+        rig.opticMat.emissive.copy(_empCol);
+        rig.opticMat.emissiveIntensity = 3.2;
+      } else if (e.windupTimer > 0) {
         rig.opticMat.emissive.set('#ef4444');
         rig.opticMat.emissiveIntensity = 4.2 + Math.sin(this.simTime * 40) * 1.8;
       } else if (e.state === 'investigate' || e.state === 'search') {
         rig.opticMat.emissive.set('#22d3ee');
         rig.opticMat.emissiveIntensity = 2.6;
       } else {
-        rig.opticMat.emissive.set(e.type === 'lurker' ? '#ef4444' : '#f59e0b');
+        rig.opticMat.emissive.set(
+          e.type === 'lurker' || e.type === 'warden'
+            ? '#ef4444'
+            : e.type === 'wraith'
+              ? '#a78bfa'
+              : e.type === 'screamer'
+                ? '#38bdf8'
+                : e.type === 'overseer'
+                  ? '#6ee7b7'
+                  : e.type === 'guardian'
+                    ? '#fbbf24'
+                    : '#f59e0b'
+        );
         rig.opticMat.emissiveIntensity = 2.4;
       }
 
-      // Hit flash feedback
-      if (e.hitFlashTimer > 0) {
-        for (const m of rig.flashMaterials) {
+      for (let k = 0; k < rig.flashMaterials.length; k++) {
+        const m = rig.flashMaterials[k];
+        if (ENEMY_SPECS[e.type].camo) {
+          m.opacity = m === rig.opticMat ? Math.max(0.35, e.camoAlpha) : e.camoAlpha;
+        }
+        if (e.hitFlashTimer > 0) {
           m.emissive.copy(_flashCol);
           m.emissiveIntensity = 2.2;
-        }
-      } else {
-        for (let k = 0; k < rig.flashMaterials.length; k++) {
-          const m = rig.flashMaterials[k];
-          if (m === rig.opticMat) continue;
+        } else if (m !== rig.opticMat) {
           m.emissive.copy(rig.baseEmissive[k]);
-          m.emissiveIntensity = 0.0;
+          m.emissiveIntensity = e.empTimer > 0 ? 0.5 : 0;
         }
       }
 
       if (rig.shieldMat) {
-        rig.shieldMat.opacity = e.shieldFlashTimer > 0 ? 0.85 : 0.36;
-        rig.shieldMat.emissive.copy(e.shieldFlashTimer > 0 ? _shieldHitCol : new THREE.Color('#0891b2'));
+        rig.shieldMat.opacity = e.empTimer > 0 ? 0.08 : e.shieldFlashTimer > 0 ? 0.85 : 0.36;
+        rig.shieldMat.emissive.copy(
+          e.shieldFlashTimer > 0 ? _shieldHitCol : e.empTimer > 0 ? _empCol : new THREE.Color('#0891b2')
+        );
       }
 
       rig.scanRing.visible = e.scannedTimer > 0 && e.state !== 'destroyed';
@@ -1453,13 +1965,21 @@ export class EchoVaultEngine {
       }
     }
 
-    // Extraction elevator check
+    // Extraction check
     const missionSnap = computeMissionSnapshot({
-      zone: getZoneAt(this.pz),
+      operationId: this.operationId,
+      zone: getZoneAt(this.pz, this.operationId),
       coresCollected: this.coresCollected,
       enemies: this.enemies,
+      interactables: this.interactables,
       finalWaveActive: this.finalWaveActive,
       playerZ: this.pz,
+      waterDrained: this.waterDrained,
+      powerRestored: this.powerRestored,
+      lasersDisabled: this.lasersDisabled,
+      alarmTriggered: this.alarmTriggered,
+      jammerActiveTimer: this.jammerActiveTimer,
+      choirChoice: this.choirChoice,
     });
     if (missionSnap.extractionUnlocked) {
       this.builtLevel.extractionDoorMat.emissive.set('#6ee7b7');
@@ -1471,7 +1991,7 @@ export class EchoVaultEngine {
       }
     }
 
-    // Smooth camera eye height, ADS FOV, recoil recovery & trauma shake
+    // Camera & Weapon kinematics
     const targetEye = this.crouching ? PLAYER_CONSTANTS.eyeCrouch : PLAYER_CONSTANTS.eyeStand;
     this.eyeOffsetY = THREE.MathUtils.damp(this.eyeOffsetY, targetEye, 12, dt);
     this.adsBlend = THREE.MathUtils.damp(this.adsBlend, this.ads ? 1 : 0, 14, dt);
@@ -1482,7 +2002,7 @@ export class EchoVaultEngine {
     const shakeX = (Math.random() - 0.5) * 0.045 * shake;
     const shakeY = (Math.random() - 0.5) * 0.045 * shake;
 
-    const targetFov = this.settings.fov + wSpec.adsFovDelta * this.adsBlend + (sprinting ? 4.5 : 0);
+    const targetFov = this.settings.fov + effWeapon.adsFovDelta * this.adsBlend + (sprinting ? 4.5 : 0);
     if (Math.abs(this.camera.fov - targetFov) > 0.1) {
       this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 10, dt);
       this.camera.updateProjectionMatrix();
@@ -1492,17 +2012,16 @@ export class EchoVaultEngine {
     this.camera.position.set(this.px, this.py + this.eyeOffsetY + headBobY, this.pz);
     this.camera.rotation.set(this.pitch + this.recoilPitchOffset + shakeY, this.yaw + shakeX, 0, 'YXZ');
 
-    // First-person weapon kinematics
     const activeRig = this.weaponRigs[this.activeWeapon];
     const hipX = 0.22;
     const hipY = -0.2;
     const hipZ = -0.34;
     const adsX = 0.0;
-    const adsY = this.activeWeapon === 'kestrel' ? -0.095 : -0.068;
-    const adsZ = this.activeWeapon === 'kestrel' ? -0.23 : -0.26;
+    const adsY = this.activeWeapon === 'arc9' ? -0.068 : -0.095;
+    const adsZ = this.activeWeapon === 'arc9' ? -0.26 : -0.23;
     const bobX = Math.cos(this.walkDist * 1.2) * (this.ads ? 0.002 : 0.011);
     const bobY = Math.sin(this.walkDist * 2.4) * (this.ads ? 0.002 : 0.01);
-    const reloadDip = this.reloading ? Math.sin((1 - this.reloadTimer / wSpec.reloadTime) * Math.PI) * -0.18 : 0;
+    const reloadDip = this.reloading ? Math.sin((1 - this.reloadTimer / effWeapon.reloadTime) * Math.PI) * -0.18 : 0;
     const switchDip = this.weaponSwitchTimer > 0 ? Math.sin((this.weaponSwitchTimer / 0.28) * Math.PI) * -0.24 : 0;
 
     this.weaponRoot.position.set(
@@ -1518,13 +2037,13 @@ export class EchoVaultEngine {
     activeRig.bolt.position.z = this.recoilKickZ * 1.25;
     activeRig.chargeStrip.emissiveIntensity = this.reloading
       ? 0.4 + Math.sin(this.simTime * 18) * 0.35
-      : 0.6 + (this.weaponAmmo[this.activeWeapon] / wSpec.magSize) * 1.6;
+      : 0.6 + (this.weaponAmmo[this.activeWeapon] / effWeapon.magSize) * 1.6;
 
     if (this.muzzleFlashTimer > 0) {
       this.muzzleFlashTimer -= dt;
-      activeRig.muzzleFlash.visible = true;
+      activeRig.muzzleFlash.visible = !effWeapon.suppressed;
       activeRig.muzzleFlash.rotation.z = Math.random() * Math.PI;
-      activeRig.muzzleLight.intensity = 3.2;
+      activeRig.muzzleLight.intensity = effWeapon.suppressed ? 0.8 : 3.2;
     } else {
       activeRig.muzzleFlash.visible = false;
       activeRig.muzzleLight.intensity = 0;
@@ -1532,11 +2051,31 @@ export class EchoVaultEngine {
 
     this.updateParticles(dt);
 
-    // Throttled HUD snapshots (~15Hz) keep React blazing fast
     this.hudEmitTimer += dt;
     if (this.hudEmitTimer >= 0.065) {
       this.hudEmitTimer = 0;
       this.emitHud();
+    }
+  }
+
+  private applyPlayerDamage(rawDmg: number, fromPos: { x: number; y: number; z: number }) {
+    // Armor absorbs 65% of incoming damage while charged
+    let hpDmg = rawDmg;
+    if (this.armor > 0) {
+      const absorbed = Math.min(this.armor, Math.ceil(rawDmg * 0.65));
+      this.armor -= absorbed;
+      hpDmg = rawDmg - absorbed;
+    }
+    this.hp = Math.max(0, this.hp - hpDmg);
+    this.damageTaken += rawDmg;
+    this.damageFlash = 0.85;
+    this.trauma = Math.min(1, this.trauma + 0.28);
+    const angleWorld = Math.atan2(fromPos.x - this.px, -(fromPos.z - this.pz));
+    this.damageDirAngle = normalizeAngle(angleWorld + this.yaw);
+    this.damageDirTimer = 0.9;
+    this.audio.playPlayerHurt();
+    if (this.hp <= 0) {
+      this.finishMission(false);
     }
   }
 
@@ -1591,7 +2130,6 @@ export class EchoVaultEngine {
     extra?: Partial<ProjectedMarker>
   ): ProjectedMarker | null {
     _vA.set(wx, wy, wz).project(this.camera);
-    // Strict guard against behind-camera inverted markers
     const onScreen = _vA.z >= -1 && _vA.z <= 1 && Math.abs(_vA.x) <= 0.96 && Math.abs(_vA.y) <= 0.92;
     if (_vA.z > 1) return null;
     const distance = Math.hypot(wx - this.px, wz - this.pz);
@@ -1599,8 +2137,8 @@ export class EchoVaultEngine {
       id,
       kind,
       label,
-      screenX: (_vA.x * 0.5 + 0.5),
-      screenY: (-_vA.y * 0.5 + 0.5),
+      screenX: _vA.x * 0.5 + 0.5,
+      screenY: -_vA.y * 0.5 + 0.5,
       distance,
       onScreen,
       ...extra,
@@ -1608,15 +2146,25 @@ export class EchoVaultEngine {
   }
 
   private emitHud() {
-    const zone = getZoneAt(this.pz);
+    const zone = getZoneAt(this.pz, this.operationId);
     const mission = computeMissionSnapshot({
+      operationId: this.operationId,
       zone,
       coresCollected: this.coresCollected,
       enemies: this.enemies,
+      interactables: this.interactables,
       finalWaveActive: this.finalWaveActive,
       playerZ: this.pz,
+      waterDrained: this.waterDrained,
+      powerRestored: this.powerRestored,
+      lasersDisabled: this.lasersDisabled,
+      alarmTriggered: this.alarmTriggered,
+      jammerActiveTimer: this.jammerActiveTimer,
+      choirChoice: this.choirChoice,
     });
-    const spec = WEAPON_SPECS[this.activeWeapon];
+    const eff = this.getEffectiveWeapon(this.activeWeapon);
+    const baseSpec = WEAPON_SPECS[this.activeWeapon];
+    const pStats = computePlayerStats(this.profile.skills);
     const fwdX = -Math.sin(this.yaw);
     const fwdZ = -Math.cos(this.yaw);
     const vault = this.phase === 'playing' ? findVaultTarget(this.px, this.py, this.pz, fwdX, fwdZ, this.level.colliders) : null;
@@ -1628,84 +2176,100 @@ export class EchoVaultEngine {
         break;
       }
     }
+    const nearInter = this.phase === 'playing' ? this.findNearbyInteractable() : null;
 
     const markers: ProjectedMarker[] = [];
     if (this.phase === 'playing') {
-      // Objective marker for next uncollected core or extraction
       if (mission.extractionUnlocked) {
-        const m = this.projectMarker(
-          'extraction',
-          'extraction',
-          'EXTRACT',
-          this.level.extraction.x,
-          3.2,
-          this.level.extraction.z
-        );
+        const m = this.projectMarker('extraction', 'extraction', 'EXTRACT', this.level.extraction.x, 3.2, this.level.extraction.z);
         if (m) markers.push(m);
       } else {
-        // Only show full label for the next active Signal Core to prevent center-reticle clutter
         const nextCore = this.cores.find((c) => !c.collected);
         if (nextCore) {
-          const m = this.projectMarker(
-            nextCore.spec.id,
-            'core',
-            `CORE 0${nextCore.spec.index}`,
-            nextCore.spec.x,
-            3.1,
-            nextCore.spec.z
-          );
+          const m = this.projectMarker(nextCore.spec.id, 'core', `CORE 0${nextCore.spec.index}`, nextCore.spec.x, 3.1, nextCore.spec.z);
           if (m) markers.push(m);
         }
       }
-      // Scanned enemies show diamond indicator through geometry
       for (const e of this.enemies) {
-        if (!e.active || e.state === 'destroyed' || e.scannedTimer <= 0) continue;
+        if (!e.active || e.state === 'destroyed') continue;
+        const isBoss = ENEMY_SPECS[e.type].isBoss;
+        const dist = Math.hypot(e.x - this.px, e.z - this.pz);
+        const playerZone = getZoneAt(this.pz, this.operationId);
+        const bossRevealed =
+          isBoss &&
+          (dist < 56 ||
+            e.alertness > 0.25 ||
+            e.scannedTimer > 0 ||
+            playerZone === 'reactor' ||
+            playerZone === 'zone3');
+        if (!bossRevealed && e.scannedTimer <= 0) continue;
         const m = this.projectMarker(
           e.id,
-          'enemy',
+          isBoss ? 'boss' : 'enemy',
           ENEMY_SPECS[e.type].name.toUpperCase(),
           e.x,
-          e.y + ENEMY_SPECS[e.type].height + 0.4,
+          e.y + ENEMY_SPECS[e.type].height + 0.45,
           e.z,
           { enemyType: e.type, enemyState: e.state, hpRatio: e.hp / e.maxHp }
         );
         if (m) markers.push(m);
       }
-      for (const d of this.decoys) {
-        const m = this.projectMarker(`decoy_${d.id}`, 'decoy', 'DECOY', d.x, d.y + 0.65, d.z);
+      for (const g of this.deployedGadgets) {
+        const m = this.projectMarker(`g_${g.id}`, 'decoy', GADGET_MAP[g.kind].shortLabel, g.x, g.y + 0.65, g.z);
         if (m) markers.push(m);
       }
     }
 
+    const activeParticles = this.particles.reduce((acc, p) => (p.active ? acc + 1 : acc), 0);
+
     this.callbacks.onHudUpdate({
       phase: this.phase,
       hp: Math.round(this.hp),
-      maxHp: PLAYER_CONSTANTS.maxHp,
+      maxHp: this.maxHp,
+      armor: Math.round(this.armor),
+      maxArmor: this.maxArmor,
       damageGhostHp: Math.round(this.damageGhostHp),
       weaponId: this.activeWeapon,
+      weaponFireMode: baseSpec.fireMode,
+      primaryWeapon: this.profile.primaryWeapon,
+      secondaryWeapon: this.profile.secondaryWeapon,
       ammo: this.weaponAmmo[this.activeWeapon],
-      magSize: spec.magSize,
+      magSize: eff.magSize,
       reserve: this.weaponReserve[this.activeWeapon],
       reloading: this.reloading,
-      reloadProgress: this.reloading ? clamp(1 - this.reloadTimer / spec.reloadTime, 0, 1) : 0,
+      reloadProgress: this.reloading ? clamp(1 - this.reloadTimer / eff.reloadTime, 0, 1) : 0,
       ads: this.ads,
       crouching: this.crouching,
       sprinting: (this.keys.has('ShiftLeft') || this.touchSprint) && !this.crouching && !this.ads,
-      canInteract: nearCore,
-      interactLabel: nearCore ? 'Recover Core' : vault ? 'Vault' : '',
+      inWater: this.inWater,
+      screamerDisrupt: this.screamerDisrupt,
+      canInteract: nearCore || nearInter !== null,
+      interactLabel: nearCore ? 'Recover Core' : nearInter ? nearInter.label : vault ? 'Vault' : '',
       canVault: vault !== null,
-      spreadPx: Math.round((this.ads ? 6 : 14) + this.recoilKickZ * 180 + (this.isMoveKeyHeld() || Math.hypot(this.touchMoveX, this.touchMoveY) > 0.2 ? 6 : 0)),
+      spreadPx: Math.round(
+        (this.ads ? 6 : 14) +
+          this.recoilKickZ * 180 +
+          (this.isMoveKeyHeld() || Math.hypot(this.touchMoveX, this.touchMoveY) > 0.2 ? 6 : 0)
+      ),
       hitmarkerKind: this.hitmarkerKind,
+      hitmarkerRegion: this.hitmarkerRegion,
       hitmarkerSeq: this.hitmarkerSeq,
       damageFlash: this.damageFlash,
       damageDirAngle: this.damageDirAngle,
       scannerCooldown: this.scannerCooldown,
-      scannerMaxCooldown: PLAYER_CONSTANTS.scannerCooldown,
+      scannerMaxCooldown: pStats.scannerCooldown,
       scannerActive: this.scannerActiveTimer,
-      decoys: this.decoyCount,
-      maxDecoys: PLAYER_CONSTANTS.maxDecoys,
-      decoyCooldown: this.decoyCooldown,
-      decoyActiveCount: this.decoys.length,
+      gadgetSlots: this.gadgetSlots.map((gs) => ({
+        id: gs.id,
+        label: GADGET_MAP[gs.id].shortLabel,
+        charges: gs.charges,
+        maxCharges: gs.maxCharges,
+        cooldown: gs.cooldown,
+      })),
+      decoys: this.gadgetSlots[0].charges,
+      maxDecoys: this.gadgetSlots[0].maxCharges,
+      decoyCooldown: this.gadgetSlots[0].cooldown,
+      decoyActiveCount: this.deployedGadgets.length,
       noiseLevel: this.noiseLevel,
       highestAlert: getHighestAlert(this.enemies),
       mission,
@@ -1725,9 +2289,14 @@ export class EchoVaultEngine {
         .filter((e) => e.active && e.state !== 'destroyed')
         .map((e) => ({ x: e.x, z: e.z, type: e.type, state: e.state, scanned: e.scannedTimer > 0 })),
       minimapCores: this.cores.map((c) => ({ x: c.spec.x, z: c.spec.z, collected: c.collected })),
-      minimapDecoys: this.decoys.map((d) => ({ x: d.x, z: d.z })),
+      minimapDecoys: this.deployedGadgets.map((d) => ({ x: d.x, z: d.z, kind: d.kind })),
+      minimapInteractables: this.interactables.map((i) => ({ x: i.x, z: i.z, kind: i.kind, completed: Boolean(i.completed) })),
       extractionPos: { x: this.level.extraction.x, z: this.level.extraction.z },
       fpsEstimate: this.fpsEstimate,
+      frameTimeMs: Number(this.lastFrameMs.toFixed(1)),
+      drawCalls: this.renderer.info.render.calls,
+      activeEnemiesCount: this.enemies.filter((e) => e.active && e.state !== 'destroyed').length,
+      pooledParticlesActive: activeParticles,
       outcome: this.outcome,
     });
   }
@@ -1763,6 +2332,7 @@ export class EchoVaultEngine {
       const now = performance.now();
       const rawDt = Math.max(0.001, (now - this.lastTimestamp) / 1000);
       this.lastTimestamp = now;
+      this.lastFrameMs = rawDt * 1000;
 
       this.fpsSamples.push(1 / rawDt);
       if (this.fpsSamples.length > 24) this.fpsSamples.shift();
@@ -1770,7 +2340,6 @@ export class EchoVaultEngine {
         this.fpsSamples.reduce((a, b) => a + b, 0) / this.fpsSamples.length
       );
 
-      // Gentle dynamic resolution adjustment on real GPUs if sustained FPS drops
       if (!this.isSoftwareGl && this.fpsSamples.length >= 24) {
         if (this.fpsEstimate < 34 && this.dynamicScale > 0.78) {
           this.dynamicScale = Math.max(0.75, this.dynamicScale - 0.08);
@@ -1830,13 +2399,15 @@ export class EchoVaultEngine {
     } else if (e.code === 'KeyQ') {
       this.triggerWeaponSwitch();
     } else if (e.code === 'Digit1') {
-      this.triggerWeaponSwitch('kestrel');
+      this.triggerWeaponSwitch(this.profile.primaryWeapon);
     } else if (e.code === 'Digit2') {
-      this.triggerWeaponSwitch('arc9');
+      this.triggerWeaponSwitch(this.profile.secondaryWeapon);
     } else if (e.code === 'KeyE') {
       this.triggerScanner();
     } else if (e.code === 'KeyG') {
-      this.triggerDecoy();
+      this.triggerGadget(0);
+    } else if (e.code === 'KeyH') {
+      this.triggerGadget(1);
     } else if (e.code === 'KeyF' || e.code === 'KeyV') {
       this.triggerInteractOrVault();
     }
@@ -1914,9 +2485,7 @@ export class EchoVaultEngine {
   private onVisibilityChange = () => {
     if (document.hidden) {
       this.clearActiveInputs();
-      if (this.phase === 'playing') {
-        this.pause();
-      }
+      if (this.phase === 'playing') this.pause();
     }
   };
 
@@ -1991,7 +2560,7 @@ export class EchoVaultEngine {
     this.enemyRigs.forEach((rig) => this.disposeObjectGeometries(rig.group));
     this.cores.forEach((c) => this.disposeObjectGeometries(c.group));
     this.pickups.forEach((p) => this.disposeObjectGeometries(p.mesh));
-    this.decoyMeshes.forEach((m) => this.disposeObjectGeometries(m));
+    this.gadgetMeshes.forEach((m) => this.disposeObjectGeometries(m));
     if (this.scene.environment) {
       this.scene.environment.dispose();
       this.scene.environment = null;

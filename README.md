@@ -1,104 +1,70 @@
-# Echo Vault: Dead Channel
+# Echo Vault: Dead Channel — Project Overdrive
 
-A flagship mobile-first 3D first-person shooter built with **Next.js 15**, **React 19**, **Strict TypeScript**, **Three.js (WebGL2)**, **Zustand**, and the **Web Audio API**.
+A mobile-first, single-player 3D tactical first-person shooter built with **Next.js 15**, **React 19**, **Strict TypeScript**, **Three.js (WebGL2)**, **Zustand**, and procedural **Web Audio API** — zero external runtime asset downloads during gameplay.
 
-Built as a single-player portfolio showcase for `github.com/devtechedge`.
+Built for [`github.com/devtechedge/echo-vault`](https://github.com/devtechedge/echo-vault).
 
-## Concept & Core Mechanics
+## Campaign Operations (4 Playable Missions)
 
-You infiltrate **Echo Vault**, a brutalist underground acoustic research facility overrun by hostile security machines. Recover three encrypted **Signal Cores** and reach the north extraction elevator.
+1. **OP-01 · Dead Channel** — Brutalist acoustic facility (`Intake`, `Acoustic Archive`, `Resonance Reactor`). Hack the security terminal to open the weapon cache, restore reactor power, recover 3 Signal Cores, and extract.
+2. **OP-02 · Floodline** — Dark industrial flooded coolant complex. Water volumes slow sprint speed and amplify splash acoustics; operate the pump valve to drain water and trigger electrical junctions to shock flooded patrols.
+3. **OP-03 · Black Glass** — Obsidian/violet signal-deception lab featuring hologram decoys, laser detection gates with disable switch, camouflaged Wraith hunters, Screamer disruptors, and **Boss 1: `WARDEN-09`**.
+4. **OP-04 · The Choir** — Monumental underground acoustic cathedral with Overseer tactical squads, **Boss 2: `Resonance Guardian`**, and a final narrative choice (**PURGE** vs **CONTAIN**).
 
-- **Sound-Reactive Enemy AI**: Gunfire, sprinting, and vaulting emit spatial sound events. Enemies patrol, investigate noises, search, detect, pursue, engage, reposition, stagger, and disintegrate.
-- **Echo Scanner (`E`)**: Rechargeable 38m scan wave that tags patrolling machines and highlights Signal Cores through facility walls.
-- **Acoustic Decoy (`G`)**: Throwable emitter puck that pings artificial sound events to lure nearby units away from checkpoints or draw the shielded Bulwark off-angle.
-- **Three Distinct Enemy Classes**:
-  - **Sentinel**: Mid-range security unit firing controlled bursts with telegraph windups and lateral repositioning.
-  - **Lurker**: Fast close-range flanker weaving around cover.
-  - **Bulwark**: Heavily armored unit with a curved frontal energy shield that deflects direct fire—flank to hit its glowing mint rear capacitor for critical damage.
+## Arsenal, Attachments & Gadgets
 
-## Weapons
+- **6 Weapons**:
+  - `Kestrel Pulse` (Auto Carbine) · `Arc-9 Sidearm` (High-Crit Semi) · `Morrow-12 Shotgun` (6-Pellet Breach)
+  - `Vesper Marksman` (Rail DMR) · `Hush Compact SMG` (Stealth/Mobility) · `Bastion Arc Launcher` (EMP Chain / Shield Strip)
+- **4-Slot Attachment Customization**: `Muzzle`, `Magazine`, `Optic`, and `Core` attachments with real stat trade-offs (`computeEffectiveWeaponStats`).
+- **Tactical Tools**: Echo Scanner (`[E]`) plus 2 equippable gadget slots (`[G]` / `[H]`) chosen from **Acoustic Decoy**, **EMP Mine**, **Signal Jammer** (blocks Overseer comms/reinforcements), and **Resonance Charge**.
 
-- **Kestrel Pulse Carbine**: Automatic energy-assisted carbine with holographic reflex sight, ADS zoom, controlled recoil, and moving bolt.
-- **Arc-9 Sidearm**: Faster-handling secondary sidearm with higher weak-point multiplier and crisp reciprocating slide.
+## Progression & Operations Hub
+
+- Persistent versioned `localStorage` save (`echo_vault_profile_v2`, auto-migrating legacy `echo_vault_best_score_v1`).
+- **Operations Hub** with 5 tabs: `Operations`, `Armory`, `Loadout`, `Skills` (3-branch, 9-node bounded tree), and `Intel` (8 lore logs).
+- **4 Difficulty Presets**: `Recon`, `Standard`, `Veteran`, `Nightmare`.
+- **Showcase Unlock Toggle** inside the Hub for instant previewing of all operations, weapons, attachments, and gadgets.
 
 ## Controls
 
-### Mobile / Touch (Recommended: Landscape)
-- **Left thumb**: Dynamic virtual joystick (push past 86% upward for sprint lock).
-- **Right thumb**: Drag anywhere on the open screen to aim.
-- **Dedicated buttons**: Continuous Fire, ADS toggle, Reload, Jump, Crouch, Vault/Core interact, Weapon Switch, Echo Scanner, Acoustic Decoy.
-- Supports **Left-Handed layout**, **button scaling**, **aim assist tuning**, optional **gyroscope aiming** with compass wrap-around correction, and **haptic vibration** in Settings.
+### Touch / Mobile (Landscape Recommended)
+- **Left thumb**: Dynamic virtual joystick (push upward past 86% to sprint-lock).
+- **Right thumb**: Drag anywhere to aim.
+- **Action buttons**: Fire, ADS, Reload, Jump, Crouch, `USE`/`VLT` context action, Echo Scanner, Gadget 1 & 2, Weapon Wheel, Weapon Switch.
+- Split **horizontal & vertical sensitivity**, left-handed mirror, button scale, optional gyroscope aim, and haptics in Settings.
 
-### Desktop Fallback
-- **WASD / Arrow Keys**: Move
-- **Shift**: Sprint · **C / Ctrl**: Crouch · **Space**: Jump
-- **Mouse**: Aim · **Left Click**: Fire · **Right Click**: Aim Down Sights
-- **R**: Reload · **Q / 1 / 2**: Switch Weapon
-- **E**: Echo Scanner · **G**: Acoustic Decoy · **F / V**: Vault / Interact
+### Desktop
+- **WASD / Arrows**: Move · **Shift**: Sprint · **C**: Crouch · **Space**: Jump
+- **Mouse**: Aim · **Left Click**: Fire · **Right Click**: ADS
+- **R**: Reload · **Q / 1 / 2**: Switch · **Tab**: Weapon Wheel
+- **E**: Echo Scanner · **G / H**: Gadgets 1 & 2 · **F / V**: Interact / Vault
 - **M**: Mute · **P / Esc**: Pause
 
-## Architecture & Trade-Offs
+Launch directly into a specific operation via query param: `/?op=op2&autostart=1` (`op1`–`op4`).
 
-Pure simulation logic is decoupled from React and Three.js rendering:
-
-- `lib/game/types.ts` — Shared specs, constants, angle helpers (`wrapAngleDegrees`), and settings/score sanitizers (`sanitizeSettings`, `normalizeBestScore`).
-- `lib/game/levelData.ts` — Single-source-of-truth 3-zone level layout (Zone A Intake, Zone B Acoustic Archive, Zone C Resonance Reactor), colliders, waypoints, cores, pickups, and lighting.
-- `lib/game/physics.ts` — Deterministic AABB/capsule movement, wall sliding, step-up, coyote time, jump buffering, vault detection, raycasting, and line-of-sight checks. Uses a custom deterministic physics engine instead of Rapier WASM to eliminate WASM bundling overhead and guarantee instant offline PWA startup.
-- `lib/game/ai.ts` — Sound-event bus, 9-state enemy FSM, Bulwark shield/weak-point evaluator, and crowd attack token pool.
-- `lib/game/mission.ts` — 10-step mission progression state machine, scoring/rank calculator, and validated `localStorage` best score persistence.
-- `lib/game/textures.ts`, `models.ts`, `levelBuilder.ts` — 100% procedural PBR `CanvasTexture` materials, composite multi-part weapon/enemy rigs, instanced gantries, light shafts, and animated Resonance Reactor centerpiece.
-- `lib/game/audio.ts` — Procedural Web Audio synthesizer gated on active `AudioContext` state + safe haptics wrapper.
-- `lib/game/engine.ts` — Isolated WebGL2 loop with `RoomEnvironment` PMREM, software-WebGL pacing (`afterDraw`), dynamic resolution scaling, pooled particles/tracers, hitstop, context-loss callbacks, and full GPU disposal.
-
-## Local Setup & Verification
+## Local Verification
 
 ```bash
 npm install
-npm run verify   # runs typecheck, eslint, unit tests, and production build
-npm run start
-```
-
-Individual commands:
-
-```bash
 npm run typecheck
 npm run lint
 npm test
 npm run build
 ```
 
-## GitHub & Vercel Deployment Checklist
+## Documentation
 
-This repository ships with `.github/workflows/ci.yml`, `.github/ISSUE_TEMPLATE/bug_report.md`, `.github/pull_request_template.md`, `vercel.json`, `LICENSE`, `CONTRIBUTING.md`, `SECURITY.md`, `app/robots.ts`, `app/sitemap.ts`, `app/not-found.tsx`, `app/error.tsx`, `app/global-error.tsx`, and `public/og-image.png`.
+- [`ARCHITECTURE.md`](ARCHITECTURE.md) — Module layout, simulation boundaries, physics/AI/audio design.
+- [`CHANGELOG.md`](CHANGELOG.md) — Version history including Project Overdrive expansion.
 
-Before pushing to a standalone public GitHub repository (`devtechedge/echo-vault-fps`) and connecting Vercel:
+## GitHub & Vercel Deployment Notes
 
-1. **Initialize Git & push**:
-   ```bash
-   git init
-   git add .
-   git commit -m "feat: Echo Vault Dead Channel v1.0.0"
-   git branch -M main
-   git remote add origin https://github.com/devtechedge/echo-vault-fps.git
-   git push -u origin main
-   ```
-2. **Pre-publish cleanup**:
-   - Remove `/public/assets/aistudio/` if present so no internal prompt brief is served publicly on Vercel.
-   - Optionally prune unused starter packages from `package.json` (`@google/genai`, `@hookform/resolvers`, `class-variance-authority`, `firebase-tools`, `motion`, `@tailwindcss/typography`, `tw-animate-css`) to shrink install time and lockfile size.
-3. **Vercel setup**:
-   - Import the repo in Vercel (`Framework Preset: Next.js`).
-   - Optionally set `APP_URL` to your canonical production domain (otherwise `VERCEL_PROJECT_PRODUCTION_URL` is used automatically for `metadataBase`, `robots.txt`, `sitemap.xml`, and JSON-LD).
-   - Enable branch previews and protect `main` with the `CI` workflow check.
-4. **Device testing**:
-   - Benchmark on physical Android/iOS hardware for thermal throttling, touch ergonomics, gyroscope calibration, and offline PWA installation—automated container checks only cover headless Chromium.
+- Target repository: `https://github.com/devtechedge/echo-vault`
+- This workspace includes `.github/workflows/ci.yml`, `vercel.json`, `LICENSE`, `CONTRIBUTING.md`, `SECURITY.md`, `app/robots.ts`, `app/sitemap.ts`, error boundaries, and `public/og-image.png`.
+- **Before pushing publicly to Vercel**: remove `/public/assets/aistudio/` if present so attached brief files are not served publicly.
+- **External actions note**: pushing to GitHub, live Vercel deployment URLs, and physical Android/iOS thermal/FPS benchmarks must be performed outside this sandbox.
 
-## PWA Installation
+## Licensing
 
-Echo Vault includes a web app manifest (`app/manifest.ts`), landscape orientation preference, offline service worker (`public/sw.js`, versioned `echo-vault-v2` with safe cache guards and update activation), and compliant PNG icons (`192x192`, `512x512`, `512x512` maskable, `180x180` Apple touch icon, `1200x630` OG share card). Zero external runtime network requests are made during gameplay.
-
-- **Android / Chrome / Edge**: Tap **Install App** on the title screen.
-- **iOS / iPadOS Safari**: Tap **Install on iOS** for Add to Home Screen instructions.
-
-## Assets & Licensing
-
-Released under the [MIT License](LICENSE). All 3D geometry, PBR surface textures, SVG emblems, icons, and Web Audio sound effects are procedurally generated original code with zero third-party asset downloads.
+Released under the [MIT License](LICENSE). All 3D geometry, procedural PBR textures, SVG graphics, and Web Audio SFX are generated locally in code.

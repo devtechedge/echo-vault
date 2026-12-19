@@ -4,10 +4,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowUp,
   Crosshair,
+  Grid2x2,
   Radar,
   RefreshCw,
   Repeat2,
-  Volume2,
 } from 'lucide-react';
 import { GameSettings, HudSnapshot } from '@/lib/game/types';
 
@@ -22,8 +22,9 @@ interface TouchControlsProps {
   onJump: () => void;
   onCrouch: () => void;
   onSwitch: () => void;
+  onToggleWheel: () => void;
   onScanner: () => void;
-  onDecoy: () => void;
+  onGadget: (slotIdx: 0 | 1) => void;
   onVault: () => void;
 }
 
@@ -38,8 +39,9 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
   onJump,
   onCrouch,
   onSwitch,
+  onToggleWheel,
   onScanner,
-  onDecoy,
+  onGadget,
   onVault,
 }) => {
   const [joyActive, setJoyActive] = useState(false);
@@ -53,7 +55,10 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
   const lastLook = useRef({ x: 0, y: 0 });
   const joyStart = useRef({ x: 0, y: 0 });
 
-  const scale = Math.min(settings.buttonScale, typeof window !== 'undefined' && window.innerHeight <= 400 ? 1.05 : 1.3);
+  const scale = Math.min(
+    settings.buttonScale,
+    typeof window !== 'undefined' && window.innerHeight <= 400 ? 1.0 : 1.25
+  );
   const left = settings.leftHanded;
 
   const maxJoyRadius = 46 * scale;
@@ -168,8 +173,10 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
     onFire(false);
   };
 
-  const btnSize = Math.round(44 * scale);
-  const fireSize = Math.round(76 * scale);
+  const btnSize = Math.round(42 * scale);
+  const fireSize = Math.round(72 * scale);
+  const g0 = hud.gadgetSlots[0];
+  const g1 = hud.gadgetSlots[1];
 
   return (
     <div className="pointer-events-none fixed inset-0 z-20 touch-none-strict">
@@ -237,12 +244,12 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
 
       {/* Action Buttons Cluster */}
       <div
-        className={`pointer-events-none fixed bottom-4 safe-bottom flex flex-col gap-2.5 ${
-          left ? 'left-4 items-start' : 'right-4 items-end'
+        className={`pointer-events-none fixed bottom-4 safe-bottom flex flex-col gap-2 ${
+          left ? 'left-3 items-start' : 'right-3 items-end'
         }`}
       >
-        {/* Top utility row: Scanner, Decoy, Weapon Switch */}
-        <div className="pointer-events-auto flex items-center gap-2">
+        {/* Top utility row: Scanner, Gadget 1, Gadget 2, Wheel, Switch */}
+        <div className="pointer-events-auto flex items-center gap-1.5">
           <button
             type="button"
             aria-label="Echo Scanner"
@@ -251,32 +258,67 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
               onScanner();
             }}
             style={{ width: btnSize, height: btnSize }}
-            className={`flex flex-col items-center justify-center rounded-full border text-[9px] font-mono ${
+            className={`flex flex-col items-center justify-center rounded-full border font-mono text-[8px] ${
               hud.scannerCooldown > 0
                 ? 'border-[#33414f] bg-[#0e151b]/75 text-[#6f8293]'
                 : 'border-[#6ee7b7] bg-[#0f2422]/85 text-[#6ee7b7]'
             }`}
           >
-            <Radar className="h-4 w-4" />
+            <Radar className="h-3.5 w-3.5" />
             <span>{hud.scannerCooldown > 0 ? Math.ceil(hud.scannerCooldown) : 'SCN'}</span>
           </button>
 
+          {g0 && (
+            <button
+              type="button"
+              aria-label={`Gadget 1 ${g0.label}`}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                onGadget(0);
+              }}
+              style={{ width: btnSize, height: btnSize }}
+              className={`flex flex-col items-center justify-center rounded-full border font-mono text-[8px] ${
+                g0.charges > 0 && g0.cooldown <= 0
+                  ? 'border-[#22d3ee] bg-[#0e2029]/85 text-[#22d3ee]'
+                  : 'border-[#33414f] bg-[#0e151b]/75 text-[#6f8293]'
+              }`}
+            >
+              <span>{g0.label}</span>
+              <span>{g0.cooldown > 0 ? Math.ceil(g0.cooldown) : g0.charges}</span>
+            </button>
+          )}
+
+          {g1 && (
+            <button
+              type="button"
+              aria-label={`Gadget 2 ${g1.label}`}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                onGadget(1);
+              }}
+              style={{ width: btnSize, height: btnSize }}
+              className={`flex flex-col items-center justify-center rounded-full border font-mono text-[8px] ${
+                g1.charges > 0 && g1.cooldown <= 0
+                  ? 'border-[#a78bfa] bg-[#1a1529]/85 text-[#ddd6fe]'
+                  : 'border-[#33414f] bg-[#0e151b]/75 text-[#6f8293]'
+              }`}
+            >
+              <span>{g1.label}</span>
+              <span>{g1.cooldown > 0 ? Math.ceil(g1.cooldown) : g1.charges}</span>
+            </button>
+          )}
+
           <button
             type="button"
-            aria-label="Acoustic Decoy"
+            aria-label="Weapon Wheel"
             onPointerDown={(e) => {
               e.stopPropagation();
-              onDecoy();
+              onToggleWheel();
             }}
             style={{ width: btnSize, height: btnSize }}
-            className={`flex flex-col items-center justify-center rounded-full border text-[9px] font-mono ${
-              hud.decoys > 0 && hud.decoyCooldown <= 0
-                ? 'border-[#22d3ee] bg-[#0e2029]/85 text-[#22d3ee]'
-                : 'border-[#33414f] bg-[#0e151b]/75 text-[#6f8293]'
-            }`}
+            className="flex flex-col items-center justify-center rounded-full border border-[#4a5d6e] bg-[#121a22]/85 text-[#dce6f0]"
           >
-            <Volume2 className="h-4 w-4" />
-            <span>{hud.decoys}</span>
+            <Grid2x2 className="h-3.5 w-3.5" />
           </button>
 
           <button
@@ -289,12 +331,12 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
             style={{ width: btnSize, height: btnSize }}
             className="flex flex-col items-center justify-center rounded-full border border-[#4a5d6e] bg-[#121a22]/85 text-[#dce6f0]"
           >
-            <Repeat2 className="h-4 w-4" />
+            <Repeat2 className="h-3.5 w-3.5" />
           </button>
         </div>
 
-        {/* Lower combat row: ADS, Reload, Jump/Crouch + Primary Fire */}
-        <div className="pointer-events-auto flex items-end gap-2.5">
+        {/* Lower combat row */}
+        <div className="pointer-events-auto flex items-end gap-2">
           <div className="flex flex-col gap-2">
             {(hud.canVault || hud.canInteract) && (
               <button
@@ -305,9 +347,9 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
                   onVault();
                 }}
                 style={{ width: btnSize, height: btnSize }}
-                className="flex items-center justify-center rounded-full border border-[#6ee7b7] bg-[#102624]/90 text-[10px] font-mono text-[#6ee7b7]"
+                className="flex items-center justify-center rounded-full border border-[#6ee7b7] bg-[#102624]/90 font-mono text-[9px] text-[#6ee7b7]"
               >
-                {hud.canInteract ? 'CORE' : 'VLT'}
+                {hud.canInteract ? 'USE' : 'VLT'}
               </button>
             )}
             <button
@@ -331,7 +373,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
                 onCrouch();
               }}
               style={{ width: btnSize, height: btnSize }}
-              className={`flex items-center justify-center rounded-full border font-mono text-[10px] ${
+              className={`flex items-center justify-center rounded-full border font-mono text-[9px] ${
                 hud.crouching
                   ? 'border-[#f59e0b] bg-[#2a1f10]/85 text-[#fbbf24]'
                   : 'border-[#4a5d6e] bg-[#121a22]/85 text-[#dce6f0]'
@@ -362,7 +404,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
                 e.stopPropagation();
                 onAds();
               }}
-              style={{ width: btnSize + 6, height: btnSize + 6 }}
+              style={{ width: btnSize + 4, height: btnSize + 4 }}
               className={`flex items-center justify-center rounded-full border ${
                 hud.ads
                   ? 'border-[#6ee7b7] bg-[#102826]/90 text-[#6ee7b7]'
@@ -373,7 +415,6 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
             </button>
           </div>
 
-          {/* Large primary continuous-fire button */}
           <button
             type="button"
             aria-label="Fire Weapon"

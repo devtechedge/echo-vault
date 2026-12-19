@@ -1,4 +1,4 @@
-const CACHE_NAME = 'echo-vault-v2';
+const CACHE_NAME = 'echo-vault-v3';
 const APP_SHELL = [
   '/',
   '/manifest.webmanifest',
