@@ -1,5 +1,5 @@
 import { getZoneLabel } from './levelData';
-import { BestScoreRecord, EnemyActor, MissionSnapshot, ZoneId } from './types';
+import { BestScoreRecord, EnemyActor, MissionSnapshot, ZoneId, normalizeBestScore } from './types';
 
 const BEST_SCORE_STORAGE_KEY = 'echo_vault_best_score_v1';
 
@@ -142,9 +142,7 @@ export function loadBestScore(): BestScoreRecord | null {
   try {
     const raw = window.localStorage.getItem(BEST_SCORE_STORAGE_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as BestScoreRecord;
-    if (typeof parsed?.score !== 'number') return null;
-    return parsed;
+    return normalizeBestScore(JSON.parse(raw));
   } catch {
     return null;
   }
@@ -152,12 +150,23 @@ export function loadBestScore(): BestScoreRecord | null {
 
 export function saveBestScore(record: BestScoreRecord): boolean {
   if (typeof window === 'undefined') return false;
+  const safe = normalizeBestScore(record);
+  if (!safe) return false;
   const current = loadBestScore();
-  if (current && current.score >= record.score) return false;
+  if (current && current.score >= safe.score) return false;
   try {
-    window.localStorage.setItem(BEST_SCORE_STORAGE_KEY, JSON.stringify(record));
+    window.localStorage.setItem(BEST_SCORE_STORAGE_KEY, JSON.stringify(safe));
     return true;
   } catch {
     return false;
+  }
+}
+
+export function clearBestScoreStorage(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(BEST_SCORE_STORAGE_KEY);
+  } catch {
+    // ignore storage access errors
   }
 }

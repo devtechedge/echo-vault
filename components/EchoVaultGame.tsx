@@ -25,6 +25,8 @@ export const EchoVaultGame: React.FC = () => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<EchoVaultEngine | null>(null);
   const [colliders, setColliders] = useState<AABB[]>([]);
+  const [webglLost, setWebglLost] = useState(false);
+  const [waitingWorker, setWaitingWorker] = useState<ServiceWorker | null>(null);
 
   const isTouchCapable = useSyncExternalStore(
     subscribeViewport,
@@ -44,6 +46,7 @@ export const EchoVaultGame: React.FC = () => {
 
   const setHud = useGameStore((s) => s.setHud);
   const setBestScore = useGameStore((s) => s.setBestScore);
+  const clearBestScore = useGameStore((s) => s.clearBestScore);
   const setReady = useGameStore((s) => s.setReady);
   const updateSettings = useGameStore((s) => s.updateSettings);
   const resetSettings = useGameStore((s) => s.resetSettings);
@@ -52,15 +55,28 @@ export const EchoVaultGame: React.FC = () => {
   const hydrateClient = useGameStore((s) => s.hydrateClient);
 
   const showTouchControls =
-    settings.touchMode === 'always' ||
-    (settings.touchMode === 'auto' && isTouchCapable);
+    settings.touchMode === 'always' || (settings.touchMode === 'auto' && isTouchCapable);
 
   useEffect(() => {
     hydrateClient();
 
-    // Register offline service worker cleanly
+    // Register offline service worker cleanly and surface waiting updates
     if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-      navigator.serviceWorker.register('/sw.js').catch(() => undefined);
+      navigator.serviceWorker
+        .register('/sw.js')
+        .then((reg) => {
+          if (reg.waiting) setWaitingWorker(reg.waiting);
+          reg.addEventListener('updatefound', () => {
+            const newWorker = reg.installing;
+            if (!newWorker) return;
+            newWorker.addEventListener('statechange', () => {
+              if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
+                setWaitingWorker(newWorker);
+              }
+            });
+          });
+        })
+        .catch(() => undefined);
     }
   }, [hydrateClient]);
 
@@ -74,6 +90,7 @@ export const EchoVaultGame: React.FC = () => {
       onHudUpdate: (snap) => setHud(snap),
       onBestScoreUpdate: (rec) => setBestScore(rec),
       onReady: () => setReady(true),
+      onContextLostChange: (lost) => setWebglLost(lost),
     });
     engineRef.current = engine;
     setColliders(engine.getLevelColliders());
@@ -96,6 +113,18 @@ export const EchoVaultGame: React.FC = () => {
     engineRef.current?.updateSettings(settings);
   }, [settings]);
 
+  // Gate engine keyboard/mouse/gyro listeners while React modals are open
+  useEffect(() => {
+    engineRef.current?.setModalOpen(settingsOpen || briefingOpen);
+  }, [settingsOpen, briefingOpen]);
+
+  const applyUpdate = () => {
+    if (!waitingWorker) return;
+    waitingWorker.postMessage({ type: 'SKIP_WAITING' });
+    setWaitingWorker(null);
+    window.location.reload();
+  };
+
   return (
     <main className="relative h-screen w-screen overflow-hidden bg-[#0e1419]">
       {/* Isolated WebGL canvas mount container (never re-created on React HUD updates) */}
@@ -117,7 +146,45 @@ export const EchoVaultGame: React.FC = () => {
         </div>
       )}
 
+      {/* WebGL Context Lost Recovery Notice */}
+      {webglLost && (
+        <div
+          role="alert"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0b1117]/92 p-6 text-center text-[#e6edf3]"
+        >
+          <div className="w-full max-w-sm border border-[#f59e0b] bg-[#121920] p-6">
+            <h2 className="font-display text-lg font-bold uppercase tracking-wider text-[#fbbf24]">
+              Graphics Context Interrupted
+            </h2>
+            <p className="mt-2 text-xs leading-relaxed text-[#a8bac9]">
+              Your device temporarily reclaimed GPU memory. Wait a moment for automatic recovery or
+              reload the chamber.
+            </p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="mt-4 border border-[#fbbf24] bg-[#f59e0b] px-5 py-2 font-display text-xs font-bold uppercase tracking-wider text-[#0e1419] cursor-pointer"
+            >
+              Reload Chamber
+            </button>
+          </div>
+        </div>
+      )}
+
       <OfflineIndicator />
+
+      {waitingWorker && hud.phase === 'title' && (
+        <div className="fixed bottom-4 right-4 z-40 flex items-center gap-3 border border-[#22d3ee]/70 bg-[#0e1c24]/95 px-3.5 py-2 font-mono text-xs text-[#cffafe]">
+          <span>New version cached</span>
+          <button
+            type="button"
+            onClick={applyUpdate}
+            className="border border-[#22d3ee] bg-[#164e63] px-2.5 py-1 text-[10px] font-bold uppercase text-white cursor-pointer"
+          >
+            Reload
+          </button>
+        </div>
+      )}
 
       {ready && hud.phase === 'title' && (
         <TitleOverlay
@@ -155,12 +222,15 @@ export const EchoVaultGame: React.FC = () => {
               onVault={() => engineRef.current?.triggerInteractOrVault()}
             />
           )}
-          <RotateOverlay active={hud.phase === 'playing'} />
+          <RotateOverlay active={hud.phase === 'playing' && showTouchControls} />
         </>
       )}
 
       {hud.phase === 'paused' && !settingsOpen && (
         <PauseModal
+          hud={hud}
+          muted={settings.muted}
+          onToggleMute={() => updateSettings({ muted: !settings.muted })}
           onResume={() => engineRef.current?.resume()}
           onRestart={() => engineRef.current?.startMission()}
           onOpenSettings={() => setSettingsOpen(true)}
@@ -187,8 +257,10 @@ export const EchoVaultGame: React.FC = () => {
       {settingsOpen && (
         <SettingsModal
           settings={settings}
+          bestScore={bestScore}
           onUpdate={updateSettings}
           onReset={resetSettings}
+          onClearBestScore={clearBestScore}
           onCalibrateGyro={() => engineRef.current?.calibrateGyro()}
           onClose={() => setSettingsOpen(false)}
         />

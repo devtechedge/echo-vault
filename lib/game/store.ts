@@ -1,6 +1,12 @@
 import { create } from 'zustand';
-import { loadBestScore } from './mission';
-import { BestScoreRecord, DEFAULT_SETTINGS, GameSettings, HudSnapshot } from './types';
+import { clearBestScoreStorage, loadBestScore } from './mission';
+import {
+  BestScoreRecord,
+  DEFAULT_SETTINGS,
+  GameSettings,
+  HudSnapshot,
+  sanitizeSettings,
+} from './types';
 
 const SETTINGS_STORAGE_KEY = 'echo_vault_settings_v1';
 
@@ -9,7 +15,7 @@ function loadSavedSettings(): GameSettings {
   try {
     const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
     if (!raw) return DEFAULT_SETTINGS;
-    return { ...DEFAULT_SETTINGS, ...(JSON.parse(raw) as Partial<GameSettings>) };
+    return sanitizeSettings(JSON.parse(raw));
   } catch {
     return DEFAULT_SETTINGS;
   }
@@ -91,6 +97,7 @@ interface GameStore {
   updateSettings: (patch: Partial<GameSettings>) => void;
   resetSettings: () => void;
   setBestScore: (rec: BestScoreRecord | null) => void;
+  clearBestScore: () => void;
   setSettingsOpen: (open: boolean) => void;
   setBriefingOpen: (open: boolean) => void;
   setReady: (ready: boolean) => void;
@@ -107,7 +114,7 @@ export const useGameStore = create<GameStore>((set) => ({
   setHud: (hud) => set({ hud }),
   updateSettings: (patch) =>
     set((state) => {
-      const next = { ...state.settings, ...patch };
+      const next = sanitizeSettings({ ...state.settings, ...patch });
       if (typeof window !== 'undefined') {
         try {
           window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(next));
@@ -128,6 +135,10 @@ export const useGameStore = create<GameStore>((set) => ({
     set({ settings: DEFAULT_SETTINGS });
   },
   setBestScore: (bestScore) => set({ bestScore }),
+  clearBestScore: () => {
+    clearBestScoreStorage();
+    set({ bestScore: null });
+  },
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
   setBriefingOpen: (briefingOpen) => set({ briefingOpen }),
   setReady: (ready) => set({ ready }),

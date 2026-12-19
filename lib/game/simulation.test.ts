@@ -2,11 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildLevelData, getZoneAt } from './levelData';
 import {
+  canStandUpAt,
   findVaultTarget,
   getGroundHeightAt,
   hasLineOfSight,
   moveActorWithCollisions,
   raycastWorld,
+  rayIntersectsCylinder,
 } from './physics';
 import {
   applyDamageToEnemy,
@@ -18,6 +20,7 @@ import {
   stepEnemies,
 } from './ai';
 import { calculateFinalScore, computeMissionSnapshot } from './mission';
+import { normalizeBestScore, sanitizeSettings, wrapAngleDegrees } from './types';
 
 test('level spawn, cores, and extraction are unobstructed and connected', () => {
   const level = buildLevelData();
@@ -190,4 +193,120 @@ test('mission progression advances cleanly to extraction and scoring grades runs
   });
   assert.equal(highScore.accuracy, 85);
   assert.equal(highScore.rank, 'S');
+});
+
+test('sanitizeSettings clamps out-of-range and corrupted persisted JSON', () => {
+  const safe = sanitizeSettings({
+    sensitivity: 99,
+    fov: 12,
+    aimAssist: Number.NaN,
+    gyroSensitivity: -5,
+    volume: 4.5,
+    buttonScale: 0.1,
+    touchMode: 'invalid',
+    quality: 'ultra',
+    leftHanded: 'yes',
+    invertY: true,
+  });
+  assert.equal(safe.sensitivity, 2.5);
+  assert.equal(safe.fov, 65);
+  assert.equal(safe.aimAssist, 0.55);
+  assert.equal(safe.gyroSensitivity, 0.2);
+  assert.equal(safe.volume, 1);
+  assert.equal(safe.buttonScale, 0.75);
+  assert.equal(safe.touchMode, 'auto');
+  assert.equal(safe.quality, 'high');
+  assert.equal(safe.leftHanded, false);
+  assert.equal(safe.invertY, true);
+});
+
+test('normalizeBestScore rejects malformed records and clamps valid entries', () => {
+  assert.equal(normalizeBestScore(null), null);
+  assert.equal(normalizeBestScore({ score: Number.NaN, timeSeconds: 10, accuracy: 50, cores: 1, kills: 2, rank: 'A' }), null);
+  assert.equal(normalizeBestScore({ score: -50, timeSeconds: 10, accuracy: 50, cores: 1, kills: 2, rank: 'A' }), null);
+
+  const valid = normalizeBestScore({
+    score: 8120.4,
+    timeSeconds: 194.6,
+    accuracy: 120,
+    cores: 5,
+    kills: 9,
+    rank: 'Z',
+  });
+  assert.ok(valid !== null);
+  assert.equal(valid.score, 8120);
+  assert.equal(valid.timeSeconds, 195);
+  assert.equal(valid.accuracy, 100);
+  assert.equal(valid.cores, 3);
+  assert.equal(valid.rank, 'C');
+});
+
+test('wrapAngleDegrees handles compass boundary wrap-around without spikes', () => {
+  assert.equal(wrapAngleDegrees(1 - 359), 2);
+  assert.equal(wrapAngleDegrees(359 - 1), -2);
+  assert.equal(wrapAngleDegrees(180), 180);
+  assert.equal(wrapAngleDegrees(-180), -180);
+  assert.equal(wrapAngleDegrees(Number.NaN), 0);
+});
+
+test('calculateFinalScore grades defeats, clamps accuracy, and floors score at zero', () => {
+  const defeatPartial = calculateFinalScore({
+    won: false,
+    timeSeconds: 120,
+    shotsFired: 10,
+    shotsHit: 25, // intentionally > shotsFired
+    coresCollected: 2,
+    kills: 4,
+    damageTaken: 100,
+    killScore: 1000,
+  });
+  assert.equal(defeatPartial.accuracy, 100);
+  assert.equal(defeatPartial.rank, 'B-');
+
+  const defeatFloor = calculateFinalScore({
+    won: false,
+    timeSeconds: 90,
+    shotsFired: 20,
+    shotsHit: 0,
+    coresCollected: 0,
+    kills: 0,
+    damageTaken: 500,
+    killScore: 0,
+  });
+  assert.equal(defeatFloor.score, 0);
+  assert.equal(defeatFloor.rank, 'C');
+});
+
+test('SoundBus bounds retained events to prevent unbounded growth', () => {
+  const bus = createSoundBus();
+  for (let i = 0; i < 60; i++) {
+    emitSoundEvent(bus, 0, 0, 0, 15, 0.5, 'player_step', i);
+  }
+  assert.equal(bus.events.length, 32);
+  assert.equal(bus.events[0].id, 29);
+  assert.equal(bus.events[31].id, 60);
+});
+
+test('canStandUpAt respects low ceiling clearance and rayIntersectsCylinder detects hits', () => {
+  const lowBeam = [
+    {
+      id: 'beam',
+      minX: -2,
+      minY: 1.3,
+      minZ: -2,
+      maxX: 2,
+      maxY: 2.0,
+      maxZ: 2,
+      solid: true,
+      tag: 'steel' as const,
+      zone: 'intake' as const,
+    },
+  ];
+  assert.equal(canStandUpAt(0, 0, 0, 0.42, 1.78, lowBeam), false);
+  assert.equal(canStandUpAt(5, 0, 5, 0.42, 1.78, lowBeam), true);
+
+  const hitT = rayIntersectsCylinder(0, 1.2, 5, 0, 0, -1, 0, 0, 0, 0.6, 2.0, 20);
+  assert.ok(hitT !== null && Math.abs(hitT - 4.4) < 0.01);
+  const missT = rayIntersectsCylinder(0, 3.0, 5, 0, 0, -1, 0, 0, 0, 0.6, 2.0, 20);
+  assert.equal(missT, null);
 });

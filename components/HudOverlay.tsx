@@ -200,7 +200,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
         return (
           <div
             key={m.id}
-            className="fixed -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-0.5 pointer-events-none"
+            className="fixed -translate-x-1/2 -translate-y-[135%] flex flex-col items-center gap-0.5 pointer-events-none"
             style={{ left, top }}
           >
             <div
@@ -295,8 +295,8 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
       {/* Top Perimeter Clusters */}
       <div className="fixed inset-x-0 top-0 flex items-start justify-between safe-top safe-x">
         {/* Top-Left: Mission Objective + Cores + Alert */}
-        <div className="max-w-[260px] bg-[#0d141a]/82 px-3 py-2 border border-[#2a3946]">
-          <div className="flex items-center gap-2 font-mono text-[10px] tracking-wider uppercase text-[#93a7b8]">
+        <div className="max-w-[330px] bg-[#0d141a]/82 px-3 py-2 border border-[#2a3946]">
+          <div className="flex items-center gap-2 whitespace-nowrap font-mono text-[10px] tracking-wider uppercase text-[#93a7b8]">
             <span>{hud.mission.zoneName}</span>
             <span aria-hidden="true">·</span>
             <span className={alertColor}>{alertLabel}</span>

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowUp,
   Crosshair,
@@ -43,6 +43,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
   onVault,
 }) => {
   const [joyActive, setJoyActive] = useState(false);
+  const [joySprintLocked, setJoySprintLocked] = useState(false);
   const [joyOrigin, setJoyOrigin] = useState({ x: 96, y: 0 });
   const [joyKnob, setJoyKnob] = useState({ x: 0, y: 0 });
 
@@ -52,19 +53,51 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
   const lastLook = useRef({ x: 0, y: 0 });
   const joyStart = useRef({ x: 0, y: 0 });
 
-  const scale = settings.buttonScale;
+  const scale = Math.min(settings.buttonScale, typeof window !== 'undefined' && window.innerHeight <= 400 ? 1.05 : 1.3);
   const left = settings.leftHanded;
 
   const maxJoyRadius = 46 * scale;
 
+  useEffect(() => {
+    const resetAll = () => {
+      movePointerId.current = null;
+      lookPointerId.current = null;
+      firePointerId.current = null;
+      setJoyActive(false);
+      setJoySprintLocked(false);
+      setJoyKnob({ x: 0, y: 0 });
+      onMove(0, 0, false);
+      onFire(false);
+    };
+    window.addEventListener('blur', resetAll);
+    return () => window.removeEventListener('blur', resetAll);
+  }, [onMove, onFire]);
+
+  const safeCapture = (el: HTMLElement, id: number) => {
+    try {
+      el.setPointerCapture(id);
+    } catch {
+      // ignore unsupported capture
+    }
+  };
+
+  const safeRelease = (el: HTMLElement, id: number) => {
+    try {
+      if (el.hasPointerCapture(id)) el.releasePointerCapture(id);
+    } catch {
+      // ignore release race
+    }
+  };
+
   const handleMoveDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (movePointerId.current !== null) return;
     movePointerId.current = e.pointerId;
-    e.currentTarget.setPointerCapture(e.pointerId);
+    safeCapture(e.currentTarget, e.pointerId);
     const rect = e.currentTarget.getBoundingClientRect();
     joyStart.current = { x: e.clientX, y: e.clientY };
     setJoyOrigin({ x: e.clientX - rect.left, y: e.clientY - rect.top });
     setJoyKnob({ x: 0, y: 0 });
+    setJoySprintLocked(false);
     setJoyActive(true);
     onMove(0, 0, false);
   };
@@ -77,21 +110,26 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
     const dead = 6;
     if (dist < dead) {
       setJoyKnob({ x: 0, y: 0 });
+      setJoySprintLocked(false);
       onMove(0, 0, false);
       return;
     }
     const clamped = Math.min(dist, maxJoyRadius);
     const nx = dx / dist;
     const ny = dy / dist;
-    setJoyKnob({ x: nx * clamped, y: ny * clamped });
     const normMag = clamped / maxJoyRadius;
-    onMove(nx * normMag, ny * normMag, normMag > 0.86 && ny < -0.5);
+    const sprint = normMag > 0.86 && ny < -0.5;
+    setJoyKnob({ x: nx * clamped, y: ny * clamped });
+    setJoySprintLocked(sprint);
+    onMove(nx * normMag, ny * normMag, sprint);
   };
 
   const handleMoveUp = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerId !== movePointerId.current) return;
+    safeRelease(e.currentTarget, e.pointerId);
     movePointerId.current = null;
     setJoyActive(false);
+    setJoySprintLocked(false);
     setJoyKnob({ x: 0, y: 0 });
     onMove(0, 0, false);
   };
@@ -99,7 +137,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
   const handleLookDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (lookPointerId.current !== null) return;
     lookPointerId.current = e.pointerId;
-    e.currentTarget.setPointerCapture(e.pointerId);
+    safeCapture(e.currentTarget, e.pointerId);
     lastLook.current = { x: e.clientX, y: e.clientY };
   };
 
@@ -113,17 +151,19 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
 
   const handleLookUp = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerId !== lookPointerId.current) return;
+    safeRelease(e.currentTarget, e.pointerId);
     lookPointerId.current = null;
   };
 
   const handleFireDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     e.stopPropagation();
     firePointerId.current = e.pointerId;
-    e.currentTarget.setPointerCapture(e.pointerId);
+    safeCapture(e.currentTarget, e.pointerId);
     onFire(true);
   };
   const handleFireUp = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (e.pointerId !== firePointerId.current) return;
+    safeRelease(e.currentTarget, e.pointerId);
     firePointerId.current = null;
     onFire(false);
   };
@@ -145,7 +185,9 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
       >
         {joyActive ? (
           <div
-            className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-[#6ee7b7]/65 bg-[#0e151b]/45"
+            className={`pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full border-2 bg-[#0e151b]/45 ${
+              joySprintLocked ? 'border-[#fbbf24]' : 'border-[#6ee7b7]/65'
+            }`}
             style={{
               left: joyOrigin.x,
               top: joyOrigin.y,
@@ -153,8 +195,17 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
               height: maxJoyRadius * 2,
             }}
           >
+            {joySprintLocked && (
+              <span className="absolute -top-5 left-1/2 -translate-x-1/2 font-mono text-[9px] font-bold tracking-widest text-[#fbbf24]">
+                SPRINT
+              </span>
+            )}
             <div
-              className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-[#f59e0b] bg-[#f59e0b]/45"
+              className={`absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full border ${
+                joySprintLocked
+                  ? 'border-[#fde68a] bg-[#f59e0b]/70'
+                  : 'border-[#f59e0b] bg-[#f59e0b]/45'
+              }`}
               style={{
                 width: 34 * scale,
                 height: 34 * scale,
@@ -274,6 +325,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
             <button
               type="button"
               aria-label="Crouch"
+              aria-pressed={hud.crouching}
               onPointerDown={(e) => {
                 e.stopPropagation();
                 onCrouch();
@@ -305,6 +357,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
             <button
               type="button"
               aria-label="Aim Down Sights"
+              aria-pressed={hud.ads}
               onPointerDown={(e) => {
                 e.stopPropagation();
                 onAds();

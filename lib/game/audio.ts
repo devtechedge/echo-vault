@@ -10,7 +10,9 @@ export class GameAudio {
   public unlock() {
     if (typeof window === 'undefined') return;
     if (!this.ctx) {
-      const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const AC =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AC) return;
       this.ctx = new AC();
       this.masterGain = this.ctx.createGain();
@@ -18,9 +20,17 @@ export class GameAudio {
       this.masterGain.connect(this.ctx.destination);
     }
     if (this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(() => undefined);
+      this.ctx
+        .resume()
+        .then(() => {
+          if (this.ctx?.state === 'running' && !this.ambientStarted) {
+            this.startAmbientDrone();
+          }
+        })
+        .catch(() => undefined);
+      return;
     }
-    if (!this.ambientStarted && this.ctx && this.masterGain) {
+    if (this.ctx.state === 'running' && !this.ambientStarted && this.masterGain) {
       this.startAmbientDrone();
     }
   }
@@ -45,8 +55,12 @@ export class GameAudio {
     }
   }
 
+  private canPlay(): boolean {
+    return !!this.ctx && !!this.masterGain && !this.muted && this.ctx.state === 'running';
+  }
+
   private startAmbientDrone() {
-    if (!this.ctx || !this.masterGain) return;
+    if (!this.ctx || !this.masterGain || this.ctx.state !== 'running') return;
     this.ambientStarted = true;
     this.ambientGain = this.ctx.createGain();
     this.ambientGain.gain.value = 0.075;
@@ -89,7 +103,7 @@ export class GameAudio {
   }
 
   public playShoot(weapon: 'kestrel' | 'arc9') {
-    if (!this.ctx || !this.masterGain || this.muted) return;
+    if (!this.canPlay() || !this.ctx || !this.masterGain) return;
     const t = this.ctx.currentTime;
     const jitter = 0.92 + Math.random() * 0.16;
 
@@ -134,7 +148,7 @@ export class GameAudio {
   }
 
   public playHit(kind: 'hit' | 'crit' | 'shield' | 'kill') {
-    if (!this.ctx || !this.masterGain || this.muted) return;
+    if (!this.canPlay() || !this.ctx || !this.masterGain) return;
     const t = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
@@ -173,7 +187,7 @@ export class GameAudio {
   }
 
   public playReload() {
-    if (!this.ctx || !this.masterGain || this.muted) return;
+    if (!this.canPlay() || !this.ctx || !this.masterGain) return;
     const t = this.ctx.currentTime;
     for (const [offset, freq] of [
       [0, 380],
@@ -194,7 +208,7 @@ export class GameAudio {
   }
 
   public playScanner() {
-    if (!this.ctx || !this.masterGain || this.muted) return;
+    if (!this.canPlay() || !this.ctx || !this.masterGain) return;
     const t = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     osc.type = 'sine';
@@ -210,7 +224,7 @@ export class GameAudio {
   }
 
   public playDecoyPing() {
-    if (!this.ctx || !this.masterGain || this.muted) return;
+    if (!this.canPlay() || !this.ctx || !this.masterGain) return;
     const t = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     osc.type = 'sine';
@@ -226,7 +240,7 @@ export class GameAudio {
   }
 
   public playCorePickup() {
-    if (!this.ctx || !this.masterGain || this.muted) return;
+    if (!this.canPlay() || !this.ctx || !this.masterGain) return;
     const t = this.ctx.currentTime;
     const notes = [440, 554.37, 659.25, 880];
     notes.forEach((f, idx) => {
@@ -245,7 +259,7 @@ export class GameAudio {
   }
 
   public playPlayerHurt() {
-    if (!this.ctx || !this.masterGain || this.muted) return;
+    if (!this.canPlay() || !this.ctx || !this.masterGain) return;
     const t = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     osc.type = 'sawtooth';
@@ -262,7 +276,7 @@ export class GameAudio {
   }
 
   public playEnemyShoot(type: 'sentinel' | 'lurker' | 'bulwark') {
-    if (!this.ctx || !this.masterGain || this.muted) return;
+    if (!this.canPlay() || !this.ctx || !this.masterGain) return;
     const t = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     osc.type = 'sawtooth';
@@ -279,7 +293,7 @@ export class GameAudio {
   }
 
   public playFootstep(sprinting: boolean) {
-    if (!this.ctx || !this.masterGain || this.muted) return;
+    if (!this.canPlay() || !this.ctx || !this.masterGain) return;
     const t = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     osc.type = 'triangle';
@@ -295,7 +309,7 @@ export class GameAudio {
   }
 
   public playOutcome(won: boolean) {
-    if (!this.ctx || !this.masterGain || this.muted) return;
+    if (!this.canPlay() || !this.ctx || !this.masterGain) return;
     const t = this.ctx.currentTime;
     const notes = won ? [330, 440, 554.37, 659.25, 880] : [220, 196, 165, 130];
     notes.forEach((f, idx) => {

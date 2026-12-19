@@ -21,8 +21,17 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
     <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between bg-gradient-to-r from-[#0a0f14]/88 via-[#0a0f14]/42 to-transparent safe-top safe-bottom safe-x">
       {/* Top quiet brand utility bar (single PWA button when available) */}
       <div className="flex items-start justify-between">
-        <div className="text-xs font-medium tracking-[0.22em] text-[#9fb2c4] uppercase hud-text-shadow">
-          devtechedge · Single-Player FPS
+        <div className="pointer-events-auto text-xs font-medium tracking-[0.22em] text-[#9fb2c4] uppercase hud-text-shadow">
+          <a
+            href="https://github.com/devtechedge"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="hover:text-[#6ee7b7] transition-colors"
+          >
+            devtechedge
+          </a>
+          <span aria-hidden="true"> · </span>
+          Single-Player FPS
         </div>
         <div className="pointer-events-auto">
           <PWAInstallButton />

@@ -1,6 +1,19 @@
+# dependencies
 node_modules/
+
+# build outputs
 .next/
+out/
 coverage/
+*.tsbuildinfo
+
+# deployment & local tooling
+.vercel/
+.playwright-cli/
+playwright-report/
+test-results/
+
+# misc
 .DS_Store
 *.log
 .env*

@@ -24,7 +24,13 @@ export function usePWAInstall() {
 
   const isIOS = useSyncExternalStore(
     noopSubscribe,
-    () => /iphone|ipad|ipod/.test(window.navigator.userAgent.toLowerCase()),
+    () => {
+      const ua = window.navigator.userAgent.toLowerCase();
+      const iOSDevice = /iphone|ipad|ipod/.test(ua);
+      const iPadOS =
+        window.navigator.platform === 'MacIntel' && window.navigator.maxTouchPoints > 1;
+      return iOSDevice || iPadOS;
+    },
     () => false
   );
 
@@ -47,14 +53,18 @@ export function usePWAInstall() {
 
   const install = async () => {
     if (!deferredPrompt) return false;
-    await deferredPrompt.prompt();
-    const { outcome } = await deferredPrompt.userChoice;
-    if (outcome === 'accepted') {
-      setAppInstalledEvent(true);
-      setDeferredPrompt(null);
-      return true;
+    try {
+      await deferredPrompt.prompt();
+      const { outcome } = await deferredPrompt.userChoice;
+      if (outcome === 'accepted') {
+        setAppInstalledEvent(true);
+        setDeferredPrompt(null);
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
     }
-    return false;
   };
 
   return {
@@ -68,6 +78,15 @@ export function usePWAInstall() {
 export const PWAInstallButton: React.FC<{ className?: string }> = ({ className = '' }) => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
+
+  useEffect(() => {
+    if (!showIOSGuide) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowIOSGuide(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [showIOSGuide]);
 
   if (isInstalled) return null;
 
@@ -97,10 +116,17 @@ export const PWAInstallButton: React.FC<{ className?: string }> = ({ className =
         </button>
 
         {showIOSGuide && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#090d11]/85 p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="ios-install-title"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-[#090d11]/85 p-4"
+          >
             <div className="w-full max-w-sm border border-[#2d3b47] bg-[#121920] p-6 text-[#e6edf3]">
               <div className="flex items-center justify-between">
-                <h3 className="font-display text-lg font-semibold">Install on iPhone / iPad</h3>
+                <h3 id="ios-install-title" className="font-display text-lg font-semibold">
+                  Install on iPhone / iPad
+                </h3>
                 <button
                   type="button"
                   onClick={() => setShowIOSGuide(false)}
@@ -113,7 +139,8 @@ export const PWAInstallButton: React.FC<{ className?: string }> = ({ className =
               <p className="mt-3 text-sm leading-relaxed text-[#b2c2d1]">
                 1. Tap the <strong className="text-white">Share</strong> button in Safari.
                 <br />
-                2. Select <strong className="text-white">Add to Home Screen</strong> for full-screen offline play.
+                2. Select <strong className="text-white">Add to Home Screen</strong> for full-screen
+                offline play.
               </p>
               <button
                 type="button"

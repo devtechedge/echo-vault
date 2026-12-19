@@ -518,3 +518,73 @@ export function lerpAngle(a: number, b: number, t: number): number {
   const diff = normalizeAngle(b - a);
   return a + diff * t;
 }
+
+/** Wraps an angular delta in degrees to the shortest signed path in [-180, 180]. */
+export function wrapAngleDegrees(delta: number): number {
+  if (!Number.isFinite(delta)) return 0;
+  let d = ((delta + 180) % 360 + 360) % 360 - 180;
+  if (d === -180 && delta > 0) d = 180;
+  return d;
+}
+
+function finiteClamp(value: unknown, fallback: number, min: number, max: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return clamp(value, min, max);
+}
+
+/** Safely validates and clamps untrusted persisted settings JSON. */
+export function sanitizeSettings(raw: unknown): GameSettings {
+  if (!raw || typeof raw !== 'object') return { ...DEFAULT_SETTINGS };
+  const s = raw as Partial<Record<keyof GameSettings, unknown>>;
+  const touchMode =
+    s.touchMode === 'auto' || s.touchMode === 'always' || s.touchMode === 'off'
+      ? s.touchMode
+      : DEFAULT_SETTINGS.touchMode;
+  const quality =
+    s.quality === 'low' || s.quality === 'medium' || s.quality === 'high'
+      ? s.quality
+      : DEFAULT_SETTINGS.quality;
+
+  return {
+    sensitivity: finiteClamp(s.sensitivity, DEFAULT_SETTINGS.sensitivity, 0.3, 2.5),
+    fov: Math.round(finiteClamp(s.fov, DEFAULT_SETTINGS.fov, 65, 95)),
+    aimAssist: finiteClamp(s.aimAssist, DEFAULT_SETTINGS.aimAssist, 0, 1),
+    gyroEnabled: typeof s.gyroEnabled === 'boolean' ? s.gyroEnabled : DEFAULT_SETTINGS.gyroEnabled,
+    gyroSensitivity: finiteClamp(s.gyroSensitivity, DEFAULT_SETTINGS.gyroSensitivity, 0.2, 2.5),
+    hapticsEnabled:
+      typeof s.hapticsEnabled === 'boolean' ? s.hapticsEnabled : DEFAULT_SETTINGS.hapticsEnabled,
+    muted: typeof s.muted === 'boolean' ? s.muted : DEFAULT_SETTINGS.muted,
+    volume: finiteClamp(s.volume, DEFAULT_SETTINGS.volume, 0, 1),
+    leftHanded: typeof s.leftHanded === 'boolean' ? s.leftHanded : DEFAULT_SETTINGS.leftHanded,
+    buttonScale: finiteClamp(s.buttonScale, DEFAULT_SETTINGS.buttonScale, 0.75, 1.3),
+    touchMode,
+    quality,
+    invertY: typeof s.invertY === 'boolean' ? s.invertY : DEFAULT_SETTINGS.invertY,
+  };
+}
+
+const VALID_RANKS = new Set(['S', 'A', 'B', 'B-', 'C']);
+
+/** Safely validates untrusted persisted best score JSON. */
+export function normalizeBestScore(raw: unknown): BestScoreRecord | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Partial<Record<keyof BestScoreRecord, unknown>>;
+  if (typeof r.score !== 'number' || !Number.isFinite(r.score) || r.score < 0) return null;
+  if (typeof r.timeSeconds !== 'number' || !Number.isFinite(r.timeSeconds) || r.timeSeconds < 0) {
+    return null;
+  }
+  if (typeof r.accuracy !== 'number' || !Number.isFinite(r.accuracy)) return null;
+  if (typeof r.cores !== 'number' || !Number.isFinite(r.cores)) return null;
+  if (typeof r.kills !== 'number' || !Number.isFinite(r.kills)) return null;
+  const rank = typeof r.rank === 'string' && VALID_RANKS.has(r.rank) ? r.rank : 'C';
+
+  return {
+    score: Math.round(r.score),
+    timeSeconds: Math.max(0, Math.round(r.timeSeconds)),
+    accuracy: Math.round(clamp(r.accuracy, 0, 100)),
+    rank,
+    cores: Math.round(clamp(r.cores, 0, 3)),
+    kills: Math.max(0, Math.round(r.kills)),
+  };
+}
+

@@ -45,6 +45,7 @@ import {
   WeaponId,
   clamp,
   normalizeAngle,
+  wrapAngleDegrees,
 } from './types';
 
 interface ParticleSlot {
@@ -85,6 +86,7 @@ export interface EngineCallbacks {
   onHudUpdate: (snapshot: HudSnapshot) => void;
   onBestScoreUpdate: (record: BestScoreRecord) => void;
   onReady: () => void;
+  onContextLostChange?: (lost: boolean) => void;
 }
 
 function detectSoftwareGl(): boolean {
@@ -236,9 +238,8 @@ export class EchoVaultEngine {
   private touchAds = false;
   private gyroLastAlpha: number | null = null;
   private gyroLastBeta: number | null = null;
-  private gyroOffsetYaw = 0;
-  private gyroOffsetPitch = 0;
   private gyroActive = false;
+  private modalOpen = false;
 
   // Loop & performance tracking
   private frameId = 0;
@@ -483,6 +484,12 @@ export class EchoVaultEngine {
     this.touchAds = false;
     this.touchMoveX = 0;
     this.touchMoveY = 0;
+    this.touchSprint = false;
+    this.triggerPulledThisPress = false;
+    this.gyroActive = false;
+    this.gyroLastAlpha = null;
+    this.gyroLastBeta = null;
+    this.noiseLevel = 0;
 
     // Reset player & simulation state
     const sp = this.level.playerSpawn;
@@ -563,12 +570,32 @@ export class EchoVaultEngine {
     }
   }
 
-  public pause() {
-    if (this.phase !== 'playing') return;
-    this.phase = 'paused';
+  public setModalOpen(open: boolean) {
+    this.modalOpen = open;
+    if (open) {
+      this.clearActiveInputs();
+    }
+  }
+
+  private clearActiveInputs() {
     this.keys.clear();
     this.mouseDown = false;
     this.touchFire = false;
+    this.touchAds = false;
+    this.touchMoveX = 0;
+    this.touchMoveY = 0;
+    this.touchSprint = false;
+    this.ads = false;
+    this.triggerPulledThisPress = false;
+    this.gyroActive = false;
+    this.gyroLastAlpha = null;
+    this.gyroLastBeta = null;
+  }
+
+  public pause() {
+    if (this.phase !== 'playing') return;
+    this.phase = 'paused';
+    this.clearActiveInputs();
     this.audio.setAmbientPaused(true);
     this.exitPointerLock();
     this.setBodyState('paused');
@@ -587,9 +614,7 @@ export class EchoVaultEngine {
   public returnToTitle() {
     this.phase = 'title';
     this.weaponRoot.visible = false;
-    this.keys.clear();
-    this.mouseDown = false;
-    this.touchFire = false;
+    this.clearActiveInputs();
     this.audio.setAmbientPaused(true);
     this.exitPointerLock();
     this.setBodyState('title');
@@ -1771,8 +1796,13 @@ export class EchoVaultEngine {
   }
 
   private onKeyDown = (e: KeyboardEvent) => {
+    const tag = (e.target as HTMLElement | null)?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (this.modalOpen) return;
+
     if (this.phase === 'title') {
       if (e.code === 'Enter' || e.code === 'Space') {
+        if (tag === 'BUTTON' || tag === 'A') return;
         e.preventDefault();
         this.startMission();
       }
@@ -1817,14 +1847,14 @@ export class EchoVaultEngine {
   };
 
   private onMouseMove = (e: MouseEvent) => {
-    if (this.phase !== 'playing') return;
-    if (this.pointerLocked || e.buttons === 2 || e.buttons === 1) {
+    if (this.phase !== 'playing' || this.modalOpen) return;
+    if (this.pointerLocked || (e.buttons & 3) !== 0) {
       this.addLookDelta(e.movementX, e.movementY, false);
     }
   };
 
   private onMouseDown = (e: MouseEvent) => {
-    if (this.phase !== 'playing') return;
+    if (this.phase !== 'playing' || this.modalOpen) return;
     const target = e.target as HTMLElement | null;
     if (target && target !== this.renderer.domElement) return;
     this.audio.unlock();
@@ -1857,7 +1887,7 @@ export class EchoVaultEngine {
   };
 
   private onDeviceOrientation = (e: DeviceOrientationEvent) => {
-    if (!this.settings.gyroEnabled || this.phase !== 'playing') return;
+    if (!this.settings.gyroEnabled || this.phase !== 'playing' || this.modalOpen) return;
     if (e.alpha === null || e.beta === null) return;
     if (!this.gyroActive) {
       this.gyroActive = true;
@@ -1865,27 +1895,25 @@ export class EchoVaultEngine {
       this.gyroLastBeta = e.beta;
       return;
     }
-    const da = (e.alpha - (this.gyroLastAlpha ?? e.alpha)) * this.settings.gyroSensitivity * 0.015;
-    const db = (e.beta - (this.gyroLastBeta ?? e.beta)) * this.settings.gyroSensitivity * 0.012;
+    const rawDeltaAlpha = wrapAngleDegrees(e.alpha - (this.gyroLastAlpha ?? e.alpha));
+    const rawDeltaBeta = wrapAngleDegrees(e.beta - (this.gyroLastBeta ?? e.beta));
+    const da = rawDeltaAlpha * this.settings.gyroSensitivity * 0.015;
+    const db = rawDeltaBeta * this.settings.gyroSensitivity * 0.012;
     this.gyroLastAlpha = e.alpha;
     this.gyroLastBeta = e.beta;
     if (Math.abs(da) < 0.25 && Math.abs(db) < 0.25) {
-      this.yaw += da + this.gyroOffsetYaw * 0;
-      this.pitch = clamp(this.pitch + db + this.gyroOffsetPitch * 0, -1.32, 1.32);
+      this.yaw += da;
+      this.pitch = clamp(this.pitch + db, -1.32, 1.32);
     }
   };
 
   private onBlur = () => {
-    this.keys.clear();
-    this.mouseDown = false;
-    this.touchFire = false;
+    this.clearActiveInputs();
   };
 
   private onVisibilityChange = () => {
     if (document.hidden) {
-      this.keys.clear();
-      this.mouseDown = false;
-      this.touchFire = false;
+      this.clearActiveInputs();
       if (this.phase === 'playing') {
         this.pause();
       }
@@ -1895,10 +1923,12 @@ export class EchoVaultEngine {
   private onContextLost = (e: Event) => {
     e.preventDefault();
     this.contextLost = true;
+    this.callbacks.onContextLostChange?.(true);
   };
 
   private onContextRestored = () => {
     this.contextLost = false;
+    this.callbacks.onContextLostChange?.(false);
   };
 
   private bindEvents() {
@@ -1957,6 +1987,15 @@ export class EchoVaultEngine {
     canvas.removeEventListener('webglcontextrestored', this.onContextRestored);
 
     this.resizeObserver?.disconnect();
+    this.disposeObjectGeometries(this.weaponRoot);
+    this.enemyRigs.forEach((rig) => this.disposeObjectGeometries(rig.group));
+    this.cores.forEach((c) => this.disposeObjectGeometries(c.group));
+    this.pickups.forEach((p) => this.disposeObjectGeometries(p.mesh));
+    this.decoyMeshes.forEach((m) => this.disposeObjectGeometries(m));
+    if (this.scene.environment) {
+      this.scene.environment.dispose();
+      this.scene.environment = null;
+    }
     this.builtLevel.dispose();
     this.mats.dispose();
     this.audio.dispose();
@@ -1972,5 +2011,13 @@ export class EchoVaultEngine {
     if (canvas.parentElement === this.container) {
       this.container.removeChild(canvas);
     }
+  }
+
+  private disposeObjectGeometries(root: THREE.Object3D) {
+    root.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.geometry.dispose();
+      }
+    });
   }
 }
