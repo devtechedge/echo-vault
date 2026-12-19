@@ -62,7 +62,7 @@ npm run build
 
 - Target repository: `https://github.com/devtechedge/echo-vault`
 - This workspace includes `.github/workflows/ci.yml`, `vercel.json`, `LICENSE`, `CONTRIBUTING.md`, `SECURITY.md`, `app/robots.ts`, `app/sitemap.ts`, error boundaries, and `public/og-image.png`.
-- **Before pushing publicly to Vercel**: remove `/public/assets/aistudio/` if present so attached brief files are not served publicly.
+- **Clean static assets**: `/public/assets/aistudio/` reference attachments have been removed so only runtime PWA/SEO assets are served.
 - **External actions note**: pushing to GitHub, live Vercel deployment URLs, and physical Android/iOS thermal/FPS benchmarks must be performed outside this sandbox.
 
 ## Licensing
