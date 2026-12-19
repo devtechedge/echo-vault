@@ -65,6 +65,7 @@ bun install
 bun run typecheck
 bun run lint
 bun test lib/game/simulation.test.ts
+bun run test:e2e
 bun run build
 ```
 
