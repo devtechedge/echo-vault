@@ -1,4 +1,4 @@
-# Architecture — Echo Vault: Dead Channel
+# Architecture - Echo Vault: Dead Channel
 
 Echo Vault separates pure, deterministic simulation modules from React UI and Three.js WebGL2 rendering so core mechanics stay testable under `node:test` and frame updates never force full React tree re-renders.
 

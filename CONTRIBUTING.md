@@ -22,7 +22,7 @@ Thanks for your interest in improving Echo Vault!
 
 - Pure simulation logic belongs in `lib/game/` (`types.ts`, `physics.ts`, `ai.ts`, `mission.ts`, `levelData.ts`) with zero React or DOM imports so it stays unit-testable.
 - React UI lives in `components/` and communicates with `EchoVaultEngine` via narrow callbacks and throttled `HudSnapshot` updates.
-- Never download third-party runtime assets or call external APIs during gameplay—keep the PWA 100% self-contained and offline-capable.
+- Never download third-party runtime assets or call external APIs during gameplay - keep the PWA 100% self-contained and offline-capable.
 - Always test both desktop (`1440x900`) and landscape mobile (`844x390`) layouts when changing HUD or touch controls.
 
 ## Pull Requests

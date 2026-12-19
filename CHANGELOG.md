@@ -1,6 +1,6 @@
 # Changelog
 
-## v2.0.0 — Project Overdrive (Campaign Expansion)
+## v2.0.0 - Project Overdrive (Campaign Expansion)
 
 ### Added
 - **4 Playable Campaign Operations**: `OP-01 Dead Channel`, `OP-02 Floodline` (water drag/splash physics, pump valve drain, electrical junction shock), `OP-03 Black Glass` (holograms, laser gates, Wraith camo, Screamer disruptors, `WARDEN-09` boss), and `OP-04 The Choir` (acoustic cathedral, Overseer comms, `Resonance Guardian` boss, `PURGE` vs `CONTAIN` ending).
@@ -12,6 +12,6 @@
 - **Documentation & Tests**: Added `ARCHITECTURE.md`, `CHANGELOG.md`, bumped `public/sw.js` to `echo-vault-v3`, corrected repository references to `github.com/devtechedge/echo-vault`, and expanded `lib/game/simulation.test.ts` to 20 unit tests.
 - **Audit Hardening**: Fixed EMP mine and Bastion water-chain kill/score accounting, wired `power_generator` lighting boost, differentiated flooded vs drained electrical hazard surge, dispatched reinforcements on `op3` laser gate breach, added visual spire tinting for `op4` `PURGE`/`CONTAIN` choices, added Screamer disruption impact on Echo Scanner tags, pulsed active laser beam opacity, and corrected per-weapon ADS offsets and switch timing curves.
 
-## v1.0.0 — Dead Channel (Initial Release & Deployment Hardening)
+## v1.0.0 - Dead Channel (Initial Release & Deployment Hardening)
 
 - Single-operation FPS MVP (`op1`), procedural WebGL2 graphics, Web Audio SFX, touch + desktop controls, PWA manifest/icons, service worker (`echo-vault-v2`), CI workflow, `vercel.json`, SEO routes, and error boundaries.
