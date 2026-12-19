@@ -162,6 +162,7 @@ export class EchoVaultEngine {
   private weaponRigs: Record<WeaponId, WeaponRig>;
   private activeWeapon: WeaponId = 'kestrel';
   private weaponSwitchTimer = 0;
+  private weaponSwitchDuration = 0.28;
   private targetSwitchWeapon: WeaponId | null = null;
   private weaponAmmo: Record<WeaponId, number>;
   private weaponReserve: Record<WeaponId, number>;
@@ -562,6 +563,11 @@ export class EchoVaultEngine {
       this.pickups.push({ spec, collected: false, mesh });
     }
 
+    for (const pl of this.builtLevel.pointLights) {
+      pl.light.intensity = pl.baseIntensity;
+    }
+    this.builtLevel.reactorCoreMat.emissive.set(this.builtLevel.baseCoreEmissive);
+    this.builtLevel.reactorCoreMat.emissiveIntensity = 2.0;
     this.builtLevel.extractionDoorMat.emissive.set('#ef4444');
     this.builtLevel.extractionLight.color.set('#ef4444');
   }
@@ -839,7 +845,9 @@ export class EchoVaultEngine {
         : this.profile.primaryWeapon);
     if (next === this.activeWeapon) return;
     this.targetSwitchWeapon = next;
-    this.weaponSwitchTimer = this.getEffectiveWeapon(next).switchTime;
+    const sw = this.getEffectiveWeapon(next).switchTime;
+    this.weaponSwitchDuration = Math.max(0.1, sw);
+    this.weaponSwitchTimer = this.weaponSwitchDuration;
     this.reloading = false;
     this.reloadTimer = 0;
     this.audio.playReload();
@@ -867,11 +875,13 @@ export class EchoVaultEngine {
     this.audio.playScanner();
     this.audio.vibrate([15, 25, 15]);
 
+    const disrupted = this.screamerDisrupt > 0.35;
+    const tagDuration = disrupted ? PLAYER_CONSTANTS.scannerDuration * 0.5 : PLAYER_CONSTANTS.scannerDuration;
     let found = 0;
     for (const e of this.enemies) {
       if (!e.active || e.state === 'destroyed') continue;
       if (Math.hypot(e.x - this.px, e.z - this.pz) <= pStats.scannerRadius) {
-        e.scannedTimer = PLAYER_CONSTANTS.scannerDuration;
+        e.scannedTimer = tagDuration;
         found++;
       }
     }
@@ -881,7 +891,11 @@ export class EchoVaultEngine {
         this.hologramsRevealed.add(h.id);
       }
     }
-    this.pushNotice(found > 0 ? `Echo scan: ${found} hostile${found === 1 ? '' : 's'} tagged` : 'Echo scan: sector clear', 2.2);
+    const suffix = disrupted ? ' (signal disrupted)' : '';
+    this.pushNotice(
+      found > 0 ? `Echo scan: ${found} hostile${found === 1 ? '' : 's'} tagged${suffix}` : `Echo scan: sector clear${suffix}`,
+      2.2
+    );
   }
 
   public triggerGadget(slotIdx: 0 | 1) {
@@ -1011,7 +1025,10 @@ export class EchoVaultEngine {
       this.pushNotice('Cache looted: Armor & Ammo full + Salvage!', 2.8);
     } else if (inter.kind === 'power_generator') {
       this.powerRestored = true;
-      this.pushNotice('Emergency power restored — Lights online', 2.8);
+      for (const pl of this.builtLevel.pointLights) {
+        pl.light.intensity = pl.baseIntensity * 1.55;
+      }
+      this.pushNotice('Emergency power restored — Facility lights boosted', 2.8);
     } else if (inter.kind === 'water_valve') {
       this.waterDrained = true;
       for (const w of this.builtLevel.waterMeshes) {
@@ -1023,15 +1040,19 @@ export class EchoVaultEngine {
       this.pushNotice('Coolant sump drained — Movement restored', 3.0);
     } else if (inter.kind === 'electric_hazard') {
       this.audio.playElectricShock();
+      const flooded = this.level.waterVolumes.some((w) => w.depth > 0.05);
+      const shockDmg = flooded ? 145 : 85;
+      const shockEmp = flooded ? 4.5 : 2.5;
+      const shockRadius = flooded ? 22 : 10;
       let shocked = 0;
       for (const e of this.enemies) {
         if (!e.active || e.state === 'destroyed') continue;
         const inFlood = this.level.waterVolumes.some(
           (w) => w.depth > 0.05 && e.x >= w.minX && e.x <= w.maxX && e.z >= w.minZ && e.z <= w.maxZ
         );
-        if (inFlood || Math.hypot(e.x - inter.x, e.z - inter.z) < 22) {
-          const r = applyDamageToEnemy(e, 145, this.simTime, { x: inter.x, y: inter.y, z: inter.z }, 4.5);
-          this.spawnBurst(e.x, e.y + 1.0, e.z, '#38bdf8', 16, 5.2);
+        if (inFlood || Math.hypot(e.x - inter.x, e.z - inter.z) < shockRadius) {
+          const r = applyDamageToEnemy(e, shockDmg, this.simTime, { x: inter.x, y: inter.y, z: inter.z }, shockEmp);
+          this.spawnBurst(e.x, e.y + 1.0, e.z, '#38bdf8', flooded ? 16 : 10, 5.2);
           shocked++;
           if (r.killed) {
             this.kills++;
@@ -1039,8 +1060,15 @@ export class EchoVaultEngine {
           }
         }
       }
-      emitSoundEvent(this.soundBus, inter.x, inter.y, inter.z, 32, 1.3, 'hazard', this.simTime, 'emp', 1.4);
-      this.pushNotice(shocked > 0 ? `Electrical surge shocked ${shocked} hostile${shocked === 1 ? '' : 's'}!` : 'Coolant grid surged!', 3.2);
+      emitSoundEvent(this.soundBus, inter.x, inter.y, inter.z, flooded ? 32 : 20, flooded ? 1.3 : 0.85, 'hazard', this.simTime, 'emp', 1.4);
+      this.pushNotice(
+        shocked > 0
+          ? `${flooded ? 'Flooded surge' : 'Localized arc'} shocked ${shocked} hostile${shocked === 1 ? '' : 's'}!`
+          : flooded
+            ? 'Coolant grid surged!'
+            : 'Dry junction sparked — drain limited chain',
+        3.2
+      );
     } else if (inter.kind === 'laser_switch') {
       this.lasersDisabled = true;
       for (const lg of this.level.laserGates) {
@@ -1062,6 +1090,14 @@ export class EchoVaultEngine {
         if (other.kind === 'choice_purge' || other.kind === 'choice_contain') {
           other.completed = true;
         }
+      }
+      if (this.choirChoice === 'purge') {
+        this.builtLevel.reactorCoreMat.emissive.set('#ef4444');
+        this.builtLevel.reactorCoreMat.emissiveIntensity = 3.6;
+        this.trauma = Math.min(1, this.trauma + 0.35);
+      } else {
+        this.builtLevel.reactorCoreMat.emissive.set('#6ee7b7');
+        this.builtLevel.reactorCoreMat.emissiveIntensity = 2.6;
       }
       this.audio.playBossPhase();
       this.pushNotice(`CHOIR directive locked: ${this.choirChoice.toUpperCase()} — Board lift!`, 4.0);
@@ -1305,8 +1341,17 @@ export class EchoVaultEngine {
             for (const other of this.enemies) {
               if (other === hitEnemy || !other.active || other.state === 'destroyed') continue;
               if (Math.hypot(other.x - hitEnemy.x, other.z - hitEnemy.z) < 12) {
-                applyDamageToEnemy(other, 32, this.simTime, camPos, 2.5);
+                const cr = applyDamageToEnemy(other, 32, this.simTime, camPos, 2.5);
                 this.spawnBurst(other.x, other.y + 1.0, other.z, '#38bdf8', 8, 3.8);
+                if (cr.phaseChanged) {
+                  this.audio.playBossPhase();
+                  this.pushNotice(`${ENEMY_SPECS[other.type].name} — PHASE ${other.bossPhase}!`, 2.8);
+                }
+                if (cr.killed) {
+                  this.kills++;
+                  this.score += ENEMY_SPECS[other.type].scoreValue;
+                  this.pushNotice(`${ENEMY_SPECS[other.type].name} neutralized (chain) +${ENEMY_SPECS[other.type].scoreValue}`, 2.0);
+                }
               }
             }
           }
@@ -1466,6 +1511,12 @@ export class EchoVaultEngine {
         w.mesh.position.y = w.baseY + Math.sin(this.simTime * 1.8) * 0.02;
       }
     }
+    if (!this.lasersDisabled && this.builtLevel.laserMeshes.length > 0) {
+      this.mats.laser.opacity = 0.62 + Math.sin(this.simTime * 14) * 0.24;
+    }
+    if (this.choirChoice === 'purge') {
+      this.builtLevel.reactorCoreMat.emissiveIntensity = 3.0 + Math.sin(this.simTime * 10) * 1.1;
+    }
 
     for (const c of this.cores) {
       if (c.collected) continue;
@@ -1535,8 +1586,8 @@ export class EchoVaultEngine {
     }
 
     if (this.weaponSwitchTimer > 0) {
-      this.weaponSwitchTimer -= dt;
-      if (this.targetSwitchWeapon && this.weaponSwitchTimer <= 0.14) {
+      this.weaponSwitchTimer = Math.max(0, this.weaponSwitchTimer - dt);
+      if (this.targetSwitchWeapon && this.weaponSwitchTimer <= this.weaponSwitchDuration * 0.5) {
         this.weaponRigs[this.activeWeapon].group.visible = false;
         this.activeWeapon = this.targetSwitchWeapon;
         this.weaponRigs[this.activeWeapon].group.visible = true;
@@ -1680,7 +1731,24 @@ export class EchoVaultEngine {
           this.alarmTriggered = true;
           this.audio.playElectricShock();
           emitSoundEvent(this.soundBus, this.px, this.py, this.pz, 45, 1.4, 'alarm', this.simTime, 'high', 2.0);
-          this.pushNotice('LASER BREACH! Security alarm triggered!', 3.2);
+          let dispatched = 0;
+          for (const e of this.enemies) {
+            if (!e.active && e.id.startsWith('e_rf_')) {
+              e.active = true;
+              e.state = 'pursue';
+              e.lastSeenPos = { x: this.px, y: this.py, z: this.pz };
+              e.lastSeenTime = this.simTime;
+              const rig = this.enemyRigs.get(e.id);
+              if (rig) rig.group.visible = true;
+              dispatched++;
+            }
+          }
+          this.pushNotice(
+            dispatched > 0
+              ? `LASER BREACH! Alarm tripped — ${dispatched} reinforcements inbound!`
+              : 'LASER BREACH! Security alarm triggered!',
+            3.2
+          );
           this.applyPlayerDamage(12, { x: this.px, y: this.py + 1, z: lg.z });
         }
       }
@@ -1781,7 +1849,16 @@ export class EchoVaultEngine {
           for (const e of this.enemies) {
             if (!e.active || e.state === 'destroyed') continue;
             if (Math.hypot(e.x - g.x, e.z - g.z) <= spec.radius) {
-              applyDamageToEnemy(e, 65, this.simTime, { x: g.x, y: g.y, z: g.z }, spec.duration);
+              const r = applyDamageToEnemy(e, 65, this.simTime, { x: g.x, y: g.y, z: g.z }, spec.duration);
+              if (r.phaseChanged) {
+                this.audio.playBossPhase();
+                this.pushNotice(`${ENEMY_SPECS[e.type].name} — PHASE ${e.bossPhase}!`, 2.8);
+              }
+              if (r.killed) {
+                this.kills++;
+                this.score += ENEMY_SPECS[e.type].scoreValue;
+                this.pushNotice(`${ENEMY_SPECS[e.type].name} neutralized (EMP) +${ENEMY_SPECS[e.type].scoreValue}`, 2.0);
+              }
             }
           }
           emitSoundEvent(this.soundBus, g.x, g.y, g.z, 24, 1.0, 'emp_mine', this.simTime, 'emp', 1.2);
@@ -2017,12 +2094,20 @@ export class EchoVaultEngine {
     const hipY = -0.2;
     const hipZ = -0.34;
     const adsX = 0.0;
-    const adsY = this.activeWeapon === 'arc9' ? -0.068 : -0.095;
-    const adsZ = this.activeWeapon === 'arc9' ? -0.26 : -0.23;
+    const adsOffsets: Record<WeaponId, [number, number]> = {
+      arc9: [-0.068, -0.26],
+      kestrel: [-0.095, -0.23],
+      morrow12: [-0.088, -0.24],
+      vesper: [-0.082, -0.2],
+      hush: [-0.09, -0.25],
+      bastion: [-0.102, -0.22],
+    };
+    const [adsY, adsZ] = adsOffsets[this.activeWeapon];
     const bobX = Math.cos(this.walkDist * 1.2) * (this.ads ? 0.002 : 0.011);
     const bobY = Math.sin(this.walkDist * 2.4) * (this.ads ? 0.002 : 0.01);
     const reloadDip = this.reloading ? Math.sin((1 - this.reloadTimer / effWeapon.reloadTime) * Math.PI) * -0.18 : 0;
-    const switchDip = this.weaponSwitchTimer > 0 ? Math.sin((this.weaponSwitchTimer / 0.28) * Math.PI) * -0.24 : 0;
+    const switchNorm = Math.min(1, this.weaponSwitchTimer / Math.max(0.01, this.weaponSwitchDuration));
+    const switchDip = this.weaponSwitchTimer > 0 ? Math.sin(switchNorm * Math.PI) * -0.24 : 0;
 
     this.weaponRoot.position.set(
       THREE.MathUtils.lerp(hipX, adsX, this.adsBlend) + bobX,

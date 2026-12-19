@@ -235,7 +235,9 @@ export const OperationsHub: React.FC<OperationsHubProps> = ({
                         : 'bg-[#0e151c] hover:bg-[#121b24]'
                     }`}
                     style={{
-                      borderColor: isSelected ? op.palette.accentHex : '#2a3946',
+                      borderTopColor: isSelected ? op.palette.accentHex : '#2a3946',
+                      borderRightColor: isSelected ? op.palette.accentHex : '#2a3946',
+                      borderBottomColor: isSelected ? op.palette.accentHex : '#2a3946',
                       borderLeftWidth: 3,
                       borderLeftColor: op.palette.accentHex,
                     }}

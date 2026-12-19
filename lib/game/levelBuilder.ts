@@ -8,6 +8,9 @@ export interface BuiltLevel {
   group: THREE.Group;
   reactorRings: THREE.Mesh[];
   reactorCore: THREE.Mesh;
+  reactorCoreMat: THREE.MeshStandardMaterial;
+  baseCoreEmissive: string;
+  pointLights: Array<{ light: THREE.PointLight; baseIntensity: number }>;
   extractionDoorMat: THREE.MeshStandardMaterial;
   extractionLight: THREE.PointLight;
   dustPoints: THREE.Points;
@@ -230,9 +233,12 @@ export function buildLevelGeometry(
           ? mats.emissiveAmber
           : mats.emissiveCyan;
 
+  const reactorCoreMat = coreMat.clone();
+  const baseCoreEmissive = `#${reactorCoreMat.emissive.getHexString()}`;
+  disposables.push(reactorCoreMat);
   const reactorCoreGeo = new THREE.CylinderGeometry(1.15, 1.15, level.operationId === 'op4' ? 18 : 13.5, 16);
   disposables.push(reactorCoreGeo);
-  const reactorCore = new THREE.Mesh(reactorCoreGeo, coreMat);
+  const reactorCore = new THREE.Mesh(reactorCoreGeo, reactorCoreMat);
   reactorCore.position.set(rc.x, rc.y, rc.z);
   group.add(reactorCore);
 
@@ -240,7 +246,7 @@ export function buildLevelGeometry(
   const ringConfigs = [
     { radius: 5.2, tube: 0.28, y: rc.y - 0.8, mat: mats.copper },
     { radius: 7.0, tube: 0.22, y: rc.y + 0.1, mat: mats.steelBrushed },
-    { radius: 8.8, tube: 0.16, y: rc.y + 1.0, mat: coreMat },
+    { radius: 8.8, tube: 0.16, y: rc.y + 1.0, mat: reactorCoreMat },
   ];
   for (const cfg of ringConfigs) {
     const rGeo = new THREE.TorusGeometry(cfg.radius, cfg.tube, 10, 48);
@@ -276,6 +282,7 @@ export function buildLevelGeometry(
   const fixtureGeo = new THREE.BoxGeometry(2.6, 0.24, 0.6);
   disposables.push(fixtureGeo);
 
+  const pointLights: BuiltLevel['pointLights'] = [];
   let pointLightCount = 0;
   const maxPointLights = isSoftwareGl ? 4 : quality === 'high' ? 6 : 4;
 
@@ -293,9 +300,11 @@ export function buildLevelGeometry(
     group.add(strip);
 
     if (fx.isPointLight && pointLightCount < maxPointLights) {
-      const pl = new THREE.PointLight(fx.color, fx.intensity * 18, fx.range ?? 24, 2);
+      const baseIntensity = fx.intensity * 18;
+      const pl = new THREE.PointLight(fx.color, baseIntensity, fx.range ?? 24, 2);
       pl.position.set(fx.x, fx.y - 0.6, fx.z);
       group.add(pl);
+      pointLights.push({ light: pl, baseIntensity });
       pointLightCount++;
     }
 
@@ -341,6 +350,9 @@ export function buildLevelGeometry(
     group,
     reactorRings,
     reactorCore,
+    reactorCoreMat,
+    baseCoreEmissive,
+    pointLights,
     extractionDoorMat,
     extractionLight,
     dustPoints,

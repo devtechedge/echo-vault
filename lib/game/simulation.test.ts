@@ -12,6 +12,7 @@ import {
 } from './ai';
 import {
   DIFFICULTY_MAP,
+  GADGET_MAP,
   INTEL_LOGS,
   OPERATIONS,
   SKILL_NODES,
@@ -498,3 +499,169 @@ test('wrapAngleDegrees prevents compass wrap-around spikes', () => {
   assert.equal(wrapAngleDegrees(359 - 1), -2);
   assert.equal(wrapAngleDegrees(Number.NaN), 0);
 });
+
+test('op2, op3, and op4 extraction unlocks obey final wave, boss, and CHOIR choice rules', () => {
+  const op2Wave = createEnemyFromSpawn({
+    id: 'e_c_w_1',
+    type: 'sentinel',
+    x: 0,
+    y: 0,
+    z: -115,
+    yaw: 0,
+    zone: 'zone3',
+    patrolIds: [],
+  });
+  assert.equal(
+    computeMissionSnapshot({
+      operationId: 'op2',
+      zone: 'zone3',
+      coresCollected: new Set([1, 2, 3]),
+      enemies: [op2Wave],
+      finalWaveActive: true,
+      playerZ: -120,
+      waterDrained: true,
+    }).extractionUnlocked,
+    false
+  );
+  op2Wave.state = 'destroyed';
+  const op2Done = computeMissionSnapshot({
+    operationId: 'op2',
+    zone: 'zone3',
+    coresCollected: new Set([1, 2, 3]),
+    enemies: [op2Wave],
+    finalWaveActive: true,
+    playerZ: -120,
+    waterDrained: true,
+  });
+  assert.equal(op2Done.extractionUnlocked, true);
+  assert.equal(op2Done.waterDrained, true);
+
+  const warden = createEnemyFromSpawn({
+    id: 'e_boss_warden',
+    type: 'warden',
+    x: 0,
+    y: 0,
+    z: -120,
+    yaw: 0,
+    zone: 'zone3',
+    patrolIds: [],
+  });
+  const op3Locked = computeMissionSnapshot({
+    operationId: 'op3',
+    zone: 'zone3',
+    coresCollected: new Set([1, 2, 3]),
+    enemies: [warden],
+    finalWaveActive: false,
+    playerZ: -115,
+    lasersDisabled: true,
+  });
+  assert.equal(op3Locked.extractionUnlocked, false);
+  assert.equal(op3Locked.objectiveKind, 'defeat_boss');
+  warden.state = 'destroyed';
+  assert.equal(
+    computeMissionSnapshot({
+      operationId: 'op3',
+      zone: 'zone3',
+      coresCollected: new Set([1, 2, 3]),
+      enemies: [warden],
+      finalWaveActive: false,
+      playerZ: -115,
+      lasersDisabled: true,
+    }).extractionUnlocked,
+    true
+  );
+
+  const op3LaserStep = computeMissionSnapshot({
+    operationId: 'op3',
+    zone: 'zone2',
+    coresCollected: new Set([1, 2]),
+    enemies: [warden],
+    finalWaveActive: false,
+    playerZ: -60,
+    lasersDisabled: false,
+  });
+  assert.equal(op3LaserStep.objectiveKind, 'disable');
+
+  const guardian = createEnemyFromSpawn({
+    id: 'e_boss_guardian',
+    type: 'guardian',
+    x: 0,
+    y: 0,
+    z: -123,
+    yaw: 0,
+    zone: 'zone3',
+    patrolIds: [],
+  });
+  guardian.state = 'destroyed';
+  const op4NeedsChoice = computeMissionSnapshot({
+    operationId: 'op4',
+    zone: 'zone3',
+    coresCollected: new Set([1, 2, 3]),
+    enemies: [guardian],
+    finalWaveActive: false,
+    playerZ: -122,
+    choirChoice: null,
+  });
+  assert.equal(op4NeedsChoice.extractionUnlocked, false);
+  assert.equal(op4NeedsChoice.objectiveKind, 'activate');
+
+  const op4Ready = computeMissionSnapshot({
+    operationId: 'op4',
+    zone: 'zone3',
+    coresCollected: new Set([1, 2, 3]),
+    enemies: [guardian],
+    finalWaveActive: false,
+    playerZ: -122,
+    choirChoice: 'contain',
+  });
+  assert.equal(op4Ready.extractionUnlocked, true);
+  assert.equal(op4Ready.objectiveKind, 'extract');
+});
+
+test('all weapon and gadget specifications remain valid and internally consistent', () => {
+  for (const wId of WEAPON_LIST) {
+    const spec = WEAPON_SPECS[wId];
+    assert.ok(spec.fireInterval > 0, `${wId} fireInterval > 0`);
+    assert.ok(spec.reloadTime > 0, `${wId} reloadTime > 0`);
+    assert.ok(spec.switchTime > 0 && spec.switchTime <= 1.0, `${wId} switchTime sane`);
+    assert.ok(spec.magSize > 0 && spec.maxReserve >= spec.startReserve, `${wId} ammo sane`);
+  }
+
+  for (const gId of ['decoy', 'emp_mine', 'jammer', 'resonance_charge'] as const) {
+    const g = GADGET_MAP[gId];
+    assert.ok(g.cooldown > 0 && g.duration > 0 && g.radius > 0, `${gId} timings/radius > 0`);
+    assert.ok(g.maxCharges >= g.startCharges && g.startCharges >= 1, `${gId} charges sane`);
+  }
+});
+
+test('corrupted profile inputs recover defaults and op4 saves chosen ending', () => {
+  assert.equal(normalizeBestScore(null), null);
+  assert.equal(normalizeBestScore('corrupt-json'), null);
+  assert.equal(normalizeBestScore({ score: -10 }), null);
+
+  const recovered = sanitizeProfile('not-an-object');
+  assert.equal(recovered.version, 2);
+  assert.deepEqual(recovered.unlockedOps, ['op1']);
+  assert.equal(recovered.choirChoice, null);
+
+  const op4Res = applyMissionRewards(recovered, {
+    opId: 'op4',
+    won: true,
+    score: 12000,
+    rank: 'S',
+    timeSeconds: 320,
+    accuracy: 80,
+    cores: 3,
+    kills: 15,
+    optionalDone: 2,
+    intelUnlocked: ['intel_07', 'intel_08'],
+    salvageEarned: 240,
+    creditsEarned: 180,
+    xpEarned: 600,
+    difficulty: 'veteran',
+    choirChoice: 'purge',
+  });
+  assert.equal(op4Res.nextProfile.choirChoice, 'purge');
+  assert.equal(op4Res.nextOpId, null);
+});
+

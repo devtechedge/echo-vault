@@ -9,7 +9,8 @@
 - **Operations Hub**: Added 5-tab overlay (`Operations`, `Armory`, `Loadout`, `Skills`, `Intel`) with 4 difficulty presets, 9-node skill tree, 8 lore intel logs, and a Showcase Unlock toggle.
 - **Progression Save v2**: Versioned `echo_vault_profile_v2` `localStorage` persistence with automatic migration from `echo_vault_best_score_v1`.
 - **HUD & Controls**: Armor bar, weapon fire mode badge, Boss Health/Phase bar, Screamer distortion overlay, water/jammer/alarm status chips, Weapon Wheel (`[Tab]`), optional minimap toggle, optional dev perf telemetry, split H/V look sensitivity, and expanded mobile TouchControls.
-- **Documentation & Tests**: Added `ARCHITECTURE.md`, `CHANGELOG.md`, bumped `public/sw.js` to `echo-vault-v3`, corrected repository references to `github.com/devtechedge/echo-vault`, and expanded `lib/game/simulation.test.ts` to 17 unit tests.
+- **Documentation & Tests**: Added `ARCHITECTURE.md`, `CHANGELOG.md`, bumped `public/sw.js` to `echo-vault-v3`, corrected repository references to `github.com/devtechedge/echo-vault`, and expanded `lib/game/simulation.test.ts` to 20 unit tests.
+- **Audit Hardening**: Fixed EMP mine and Bastion water-chain kill/score accounting, wired `power_generator` lighting boost, differentiated flooded vs drained electrical hazard surge, dispatched reinforcements on `op3` laser gate breach, added visual spire tinting for `op4` `PURGE`/`CONTAIN` choices, added Screamer disruption impact on Echo Scanner tags, pulsed active laser beam opacity, and corrected per-weapon ADS offsets and switch timing curves.
 
 ## v1.0.0 — Dead Channel (Initial Release & Deployment Hardening)
 
