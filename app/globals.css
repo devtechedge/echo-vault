@@ -1,0 +1,97 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-display: "Chakra Petch", "Bahnschrift", "DIN Alternate", "Barlow Condensed", "Segoe UI", system-ui, sans-serif;
+  --font-sans: "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background-color: #0e1419;
+  color: #e6edf3;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono {
+  font-family: var(--font-mono);
+}
+
+.touch-none-strict {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.hud-text-shadow {
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9), 0 0 8px rgba(0, 0, 0, 0.65);
+}
+
+.safe-top {
+  padding-top: max(0.75rem, env(safe-area-inset-top));
+}
+
+.safe-bottom {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+.safe-x {
+  padding-left: max(0.75rem, env(safe-area-inset-left));
+  padding-right: max(0.75rem, env(safe-area-inset-right));
+}
+
+@keyframes hitmarker-fade {
+  0% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.18);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.92);
+  }
+}
+
+.hitmarker-pop {
+  animation: hitmarker-fade 160ms ease-out forwards;
+}
+
+/* Custom sleek range slider for settings */
+input[type="range"].ev-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 4px;
+  background: #27323c;
+  outline: none;
+  border-radius: 2px;
+}
+
+input[type="range"].ev-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  background: #f59e0b;
+  border: 2px solid #0e1419;
+  border-radius: 2px;
+  cursor: pointer;
+}
+
+input[type="range"].ev-slider::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  background: #f59e0b;
+  border: 2px solid #0e1419;
+  border-radius: 2px;
+  cursor: pointer;
+}

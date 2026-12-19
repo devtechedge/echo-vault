@@ -1,0 +1,398 @@
+BUILD ECHO VAULT: DEAD CHANNEL — A FLAGSHIP MOBILE FIRST-PERSON SHOOTER
+
+Mission
+
+Act as a principal game developer, senior Three.js engineer, gameplay programmer, technical artist, AI engineer and mobile UX designer.
+
+Build an original, exceptionally polished, fully playable 3D first-person shooter called ECHO VAULT: DEAD CHANNEL.
+
+This is a flagship portfolio project for "github.com/devtechedge".
+
+Use your highest available reasoning capability. Work autonomously, write production-quality code, run the game in a real browser, inspect screenshots, playtest the experience and iteratively correct defects.
+
+The objective is to produce a genuinely enjoyable mobile FPS, not a 3D scene with a gun model and decorative shooting buttons.
+
+1. Game concept and creative direction
+
+The game takes place inside an enormous underground acoustic research facility called ECHO VAULT.
+
+The facility was built to study sound propagation, acoustic manipulation and autonomous security systems. Following a catastrophic systems failure, its security machines have become hostile.
+
+The player is a retrieval operative sent inside to recover three encrypted signal cores and escape through an extraction elevator.
+
+The defining gameplay mechanic is sound-reactive enemy intelligence.
+
+Enemies detect and investigate sounds made by the player. Gunfire, running, impacts and opening certain doors generate sound events. Players can exploit this behaviour with an acoustic decoy and a rechargeable scanning pulse.
+
+The game should combine satisfying FPS combat, tactical decision-making, exploration and escalating encounters.
+
+Create one exceptionally polished single-player mission lasting approximately 6–10 minutes, with enough variation and replayability to encourage repeated attempts.
+
+Do not build multiplayer, accounts or a backend in the initial version. Prioritise excellent single-player gameplay.
+
+2. Level and environment design
+
+Construct a vertically interesting underground facility with three interconnected zones.
+
+Zone A — Intake
+
+A monumental underground loading atrium with industrial gantries, damaged machinery, security checkpoints, freight lifts and emergency lighting.
+
+This introduces movement, weapon handling and the first enemy encounter.
+
+Zone B — Acoustic Archive
+
+A network of research laboratories, sound-insulated chambers, maintenance tunnels and suspended walkways. Use distinct architectural forms, interesting sightlines and opportunities for cover.
+
+This zone introduces enemy investigation, acoustic decoys and a more demanding encounter.
+
+Zone C — Resonance Reactor
+
+A spectacular central chamber containing a large suspended acoustic apparatus, a damaged reactor, mechanical platforms and an illuminated extraction route.
+
+This is the final combat encounter and the visual climax.
+
+Each zone must connect organically. Include readable navigation, clear sightlines, appropriate cover placement and meaningful alternative routes.
+
+Construct the environment using original procedural geometry and locally bundled assets. Use Blender-created GLB models if beneficial, but do not rely on external runtime asset downloads.
+
+The environment should feel like a coherent, professionally designed game level rather than randomly scattered primitive objects.
+
+3. Visual identity and art direction
+
+Use a cinematic industrial science-fiction aesthetic.
+
+The visual language should combine brutalist concrete architecture, blackened steel, industrial machinery, oxidised copper, protective glass and precision-engineered equipment.
+
+Establish a distinctive colour palette:
+
+- Deep graphite and desaturated blue for architecture.
+- Warm amber emergency lights.
+- Controlled cyan and turquoise instrumentation.
+- Occasional red warning illumination.
+- Bright white and mint highlights for interactive objectives.
+
+Implement physically based materials, convincing metallic surfaces, textured concrete, glass, subtle environmental wear and believable object proportions.
+
+Create atmosphere through carefully controlled volumetric-looking lighting, floating dust, smoke, sparks, light shafts, emergency strobes and environmental particles.
+
+Use cinematic directional lighting and selective bloom without sacrificing gameplay visibility.
+
+The environment must remain visually readable during combat. Enemy silhouettes, projectiles, interactive objects and weapon sights must remain distinguishable against the background.
+
+4. First-person player and weapon systems
+
+Implement a proper first-person player controller.
+
+The player must have:
+
+- First-person camera and adjustable field of view.
+- Smooth movement and rotation.
+- Walking, sprinting, crouching and jumping.
+- Contextual vaulting over appropriate obstacles.
+- Collision detection against walls and level geometry.
+- Health, ammunition and damage feedback.
+
+Create two original weapons.
+
+Primary: Kestrel Pulse Carbine
+
+A precision energy-assisted rifle with automatic fire, controlled recoil, visible muzzle effects, reload animation, ammunition capacity and a functional aim-down-sights mode.
+
+Secondary: Arc-9 Sidearm
+
+A faster handling weapon with different damage, fire rate, recoil and ammunition characteristics.
+
+Build detailed first-person weapon models with animated components, moving slides or bolts, charging indicators, muzzle flashes, shell or energy effects and reload sequences.
+
+Use raycast-based hitscan combat where appropriate, with clear impact feedback and accurate hit detection.
+
+Implement damage values, fire cooldowns, recoil, spread, reload timing, ammunition reserves, pickup behaviour and weapon switching.
+
+Shooting must feel responsive, weighty and satisfying.
+
+5. Enemy AI and gameplay simulation
+
+Create three distinct robotic enemy classes.
+
+Sentinel: A medium-range security unit that patrols, investigates suspicious sounds, acquires line of sight and fires controlled bursts.
+
+Lurker: A fast close-range machine that uses side routes, moves between cover and attempts to flank the player.
+
+Bulwark: A heavily armoured security unit with a frontal shield and an exposed vulnerable component. Players must use positioning to defeat it efficiently.
+
+Implement enemy behaviour through explicit state machines:
+
+- Patrol.
+- Investigate sound.
+- Search.
+- Detect player.
+- Pursue.
+- Engage.
+- Reposition.
+- Stagger.
+- Destroyed.
+
+Build a lightweight sound-event system. Gunfire, movement and environmental interactions should produce sound events with position, radius and intensity.
+
+Enemies should respond according to distance, visibility, event intensity and their current state.
+
+Use authored waypoint networks and navigation logic rather than requiring an expensive general-purpose navigation mesh.
+
+Implement line-of-sight checks, attack cooldowns, projectile or hitscan attacks, movement constraints, health, reactions and destruction animations.
+
+Enemies must be capable of making meaningful decisions. Avoid purely scripted opponents that stand stationary and wait to be shot.
+
+Robotic destruction should use sparks, fragments and energy disintegration rather than graphic gore.
+
+6. Special mechanics and mission progression
+
+Create two additional gameplay tools.
+
+Echo Scanner: A rechargeable scanning pulse that briefly reveals nearby enemies and important objectives. It has a visible cooldown and a distinctive visual effect.
+
+Acoustic Decoy: A deployable device that creates an artificial sound event, attracting nearby enemies towards its location.
+
+These tools should directly interact with the enemy AI and create tactical opportunities.
+
+Mission progression:
+
+1. Enter the facility.
+2. Survive the initial security encounter.
+3. Recover Signal Core One.
+4. Navigate the Acoustic Archive.
+5. Recover Signal Core Two.
+6. Defeat the Bulwark encounter.
+7. Enter the Resonance Reactor.
+8. Recover Signal Core Three.
+9. Survive the final security wave.
+10. Reach the extraction elevator and complete the mission.
+
+Display meaningful mission objectives, completion feedback and a final performance summary.
+
+Scoring should consider mission completion time, accuracy, recovered objectives, damage received and enemies defeated.
+
+Support restarting missions and saving the best result locally.
+
+7. Native-feeling phone interface and controls
+
+Mobile-first design is the highest priority.
+
+Gameplay should be designed specifically for smartphones in landscape orientation.
+
+The menus, loading screen, mission briefing and settings should adapt to portrait orientation. Once gameplay begins, transition into immersive landscape mode.
+
+Implement an orientation preference in the PWA manifest and attempt "screen.orientation.lock('landscape')" following the player's explicit fullscreen/gameplay gesture where supported.
+
+If locking fails, display a polished rotate-your-phone overlay. Never assume browser orientation locking is universally available.
+
+The gameplay HUD must occupy the full usable mobile viewport and respect device safe areas.
+
+Touch controls
+
+Implement a genuinely functional dual-stick FPS controller.
+
+Left thumb:
+
+- Dynamic virtual joystick for movement.
+- Walking, sprinting and directional movement.
+
+Right thumb:
+
+- Drag-to-look camera control.
+- Adjustable sensitivity and acceleration.
+- Smooth response without unwanted page scrolling or gestures.
+
+Dedicated right-side buttons:
+
+- Large primary fire button with continuous-fire support.
+- Aim-down-sights toggle.
+- Reload.
+- Context-sensitive interact/vault.
+- Jump/crouch controls.
+- Weapon switching.
+- Echo Scanner and Acoustic Decoy.
+
+Use independent pointer tracking so simultaneous movement, aiming and firing work correctly.
+
+Support pointer capture, multiple simultaneous touch points, appropriate dead zones and configurable control sensitivity.
+
+Include optional gyroscope aiming with permission handling, calibration and a separate sensitivity setting.
+
+Implement modest aim assistance suitable for touchscreen shooters, with a configurable strength and predictable behaviour.
+
+Provide a left-handed control option, adjustable HUD layout, button-size settings and control reset.
+
+Use optional device vibration for firing, impacts and taking damage, with user-controlled settings and graceful handling when haptics are unavailable.
+
+Avoid obstructing the central aiming region with controls.
+
+The user should be able to move, aim and fire simultaneously with two thumbs.
+
+Desktop fallback
+
+Also implement keyboard and mouse controls for development, browser QA and desktop visitors.
+
+Use WASD for movement, mouse aiming, left-click to fire, right-click to aim and appropriate keyboard shortcuts for reloading, jumping, sprinting and weapon switching.
+
+8. Technical architecture
+
+Use:
+
+- Vite.
+- React 19.
+- Strict TypeScript.
+- Three.js, targeting WebGL2.
+- Rapier 3D physics using asynchronously loaded WebAssembly.
+- Zustand for low-frequency application and HUD state.
+- Web Audio API or appropriately licensed local audio assets.
+- Vitest for unit testing.
+- Playwright for browser and interaction testing.
+- A compatible PWA integration for installation and offline caching.
+
+Use direct Three.js scene management rather than forcing high-frequency game logic through React rendering.
+
+Implement a fixed-timestep game simulation with render interpolation.
+
+Separate these systems:
+
+- Player controller.
+- Weapon and combat system.
+- Enemy AI.
+- Sound-event propagation.
+- Physics and collision.
+- Mission progression.
+- Level construction.
+- Camera and rendering.
+- Touch input and control configuration.
+- HUD and application interface.
+- Audio and haptic feedback.
+
+Keep physics, combat calculations and AI independent from presentation components.
+
+9. Mobile performance and reliability
+
+Target 60 FPS on capable mobile hardware and a stable minimum of 30 FPS on supported mid-range devices.
+
+Implement high, medium and low quality profiles.
+
+Use instancing, efficient geometry, texture atlases, pooled projectiles and particles, shared materials, bounded shadow maps and controlled draw calls.
+
+Cap pixel ratio appropriately on mobile and add dynamic resolution adjustment when sustained performance drops.
+
+Avoid unnecessarily expensive real-time shadows and full-scene post-processing.
+
+Implement pause-on-background behaviour, visibility handling and resource disposal.
+
+Cache the application shell and essential game resources using a service worker, allowing the initial single-player mission to work offline after installation and successful caching.
+
+Include an installable PWA manifest, application icons, standalone presentation and a properly designed loading experience.
+
+Do not make network requests to third-party services during gameplay.
+
+10. Development sequence
+
+Work through these milestones.
+
+M1 — Game foundation: Establish the project, renderer, input abstraction, physics engine and mobile application shell.
+
+M2 — Playable FPS prototype: Implement the player, movement, first-person camera, primary weapon, collision, firing, aiming and damage.
+
+M3 — Complete environment: Construct all three zones and the complete traversal route.
+
+M4 — Enemy systems: Implement all three enemy types, sound perception, behaviour state machines, combat and destruction.
+
+M5 — Mission gameplay: Implement objectives, pickups, scanning, decoy mechanics, encounters and extraction.
+
+M6 — Mobile experience: Implement landscape gameplay, touch controls, gyro option, mobile HUD, settings and PWA installation.
+
+M7 — Visual and audio polish: Improve the environment, weapon presentation, particles, lighting, effects and sound design.
+
+M8 — Testing and deployment: Complete unit tests, mobile browser testing, visual inspections, production build and publishing.
+
+Do not spend the entire project budget building detailed scenery before establishing a playable combat loop. A working FPS must exist early.
+
+11. Visual inspection and testing
+
+Visually inspect the game inside an actual browser throughout development.
+
+Capture screenshots and test at:
+
+- 1440 × 900 desktop.
+- 844 × 390 landscape phone.
+- 390 × 844 portrait phone.
+- 360 × 800 narrow phone.
+
+Test:
+
+- Simultaneous movement, aiming and shooting.
+- Reloading and weapon switching.
+- Enemy detection and sound investigation.
+- All three enemy types.
+- Scanner and decoy mechanics.
+- Collision, damage and death.
+- Every mission objective.
+- Extraction and final scoring.
+- Restart and saved high score.
+- Orientation changes and fullscreen behaviour.
+- PWA installation and offline launch.
+- No console errors or failed required resources.
+
+Use automated browser tests, screenshots and actual gameplay observation.
+
+Mobile-device emulation alone is not sufficient. Test touch controls and rendering on a real Android device, measure sustained frame rate and fix thermal or memory-related performance issues where observable.
+
+Iterate on visual composition, enemy visibility, combat readability, touch ergonomics, weapon responsiveness and game feel.
+
+12. GitHub and Vercel deployment
+
+Create a completely new public GitHub repository:
+
+"devtechedge/echo-vault-fps"
+
+Check that it does not already exist before creating it. Never modify unrelated repositories.
+
+Connect the repository to a new Vercel project:
+
+"echo-vault-fps"
+
+Use Vite's production build and "dist" output directory, with automatic deployment from the main branch.
+
+The AI agent should use authorised GitHub and Vercel integrations when available. If repository creation or access is unavailable, clearly report the limitation and request the necessary connection rather than fabricating successful actions.
+
+Include:
+
+- Professional README.
+- Original logo and favicon.
+- Gameplay screenshots.
+- Mobile control guide.
+- Architecture documentation.
+- Local setup and testing commands.
+- PWA installation instructions.
+- Asset licences and attribution.
+- Honest hardware performance measurements.
+
+Verify the actual production URL and playtest the deployed build.
+
+Do not expose tokens, secrets or credentials.
+
+13. Final acceptance criteria
+
+The project is complete only when:
+
+1. It is a genuine first-person shooter with a controllable 3D player.
+2. Touchscreen movement, aiming and firing work simultaneously.
+3. Weapon handling and combat feel responsive.
+4. Three distinct enemy types exhibit autonomous behaviour.
+5. The sound-reactive AI mechanic actually affects gameplay.
+6. The complete mission is playable from beginning to extraction.
+7. The mobile HUD is polished and usable in landscape orientation.
+8. The application is installable as a PWA.
+9. The game performs reliably on representative Android hardware.
+10. Unit tests and browser tests pass.
+11. Visual inspection has been performed and defects corrected.
+12. The GitHub repository and Vercel deployment are genuinely published and verified.
+
+Deliver a completion report with the repository URL, live URL, controls, implemented systems, test results, actual mobile performance measurements and any outstanding limitations.
+
+Final quality requirement: This must feel like a small, professionally produced mobile FPS game—not a technology demo. Gameplay, responsiveness, immersion, visual quality and mobile ergonomics are equally important. Do not declare completion simply because the application compiles.

@@ -1,0 +1,6 @@
+{
+  "name": "Echo Vault: Dead Channel",
+  "description": "A flagship mobile-first 3D first-person shooter featuring sound-reactive robotic AI inside an underground acoustic research facility.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
